@@ -38,7 +38,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
     from habr_source import repair_imported
     repaired = repair_imported(db, config)
     report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {},
-              "assessments": [], "remaining": 0, "metadata_repaired": repaired}
+              "assessments": [], "remaining": 0, "metadata_repaired": repaired, "needs_details": []}
     db.row_factory = sqlite3.Row
     for track, profile in config["tracks"].items():
         rows = db.execute(
@@ -54,6 +54,11 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
             reason = exclusion(job, config)
             if reason:
                 report["prefiltered"][reason] = report["prefiltered"].get(reason, 0) + 1
+                continue
+            if job["id"].startswith("habr:") and "Описание уточнено пользователем:\n" not in job["description"]:
+                report["needs_details"].append({"id":job["id"], "title":job["title"], "url":job["url"], "track":track,
+                    "algorithm_score":job["score"], "description":job["description"],
+                    "salary_from":job["salary_from"], "salary_to":job["salary_to"], "currency":job["currency"]})
                 continue
             if attempted >= limit:
                 report["remaining"] += 1
@@ -88,7 +93,8 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
                     report["errors"].append({"id": job["id"], "stage": "letter", "error": type(exc).__name__})
                     continue
             report["queue"].append({"id": job["id"], "title": job["title"], "url": job["url"],
-                                    "track": track, **result, "letter": letter, "letter_source": source})
+                                    "track": track, **result, "letter": letter, "letter_source": source,
+                                    "description_hash": hashlib.sha256(job["description"].encode()).hexdigest()})
     return report
 
 
