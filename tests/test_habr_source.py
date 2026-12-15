@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from agent import connect
-from habr_source import items, normalize, sync_habr, title_metadata, repair_imported
+from habr_source import items, normalize, sync_habr, title_metadata, repair_imported, QUERIES
 
 
 FIXTURE = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -46,11 +46,11 @@ class HabrTests(unittest.TestCase):
         config={"salary_target":190000,"tracks":{"frontend":{"skills":["React"],"titles":["Frontend"]}}}
         report=sync_habr(db,config)
         self.assertEqual(report["added"],1)
-        self.assertEqual(report["duplicates"],5)
-        self.assertEqual(report["excluded"],{"title":6})
+        self.assertEqual(report["duplicates"],len(QUERIES)-1)
+        self.assertEqual(report["excluded"],{"title":len(QUERIES)})
         self.assertEqual(report["errors"],[])
         self.assertTrue(sync_habr(db,config)["cooldown"])
-        self.assertEqual(fetch.call_count,6)
+        self.assertEqual(fetch.call_count,len(QUERIES))
         self.assertEqual(db.execute("SELECT count(*) FROM jobs").fetchone()[0],1)
 
     def test_title_salary_and_track_repair(self):
