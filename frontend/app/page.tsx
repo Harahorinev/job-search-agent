@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { JobActions, MailImport, SourceSync } from "./job-actions";
+import SchedulerPanel from "./scheduler";
 
 type Job = { id: string; title: string; company: string | null; url: string | null; description: string | null; track: string; status: string; score: number; salary_from: number | null; salary_to: number | null; currency: string | null; gross: number | null; letter: string | null };
 type Stats = { total: number; groups: {track: string; status: string; count: number}[] };
@@ -36,7 +37,7 @@ function salary(job: Job) {
 }
 
 export default function Home() {
-  const [tab,setTab] = useState<"jobs"|"queue"|"add"|"import">("jobs");
+  const [tab,setTab] = useState<"jobs"|"queue"|"add"|"import"|"scheduler">("jobs");
   const [health,setHealth] = useState<Health|null>(null);
   const [stats,setStats] = useState<Stats|null>(null);
   const [list,setList] = useState<List|null>(null);
@@ -81,6 +82,13 @@ export default function Home() {
     return () => controller.abort();
   },[track,status,page,reload]);
 
+  useEffect(()=>{
+    if(tab!=="queue"||running)return;
+    const controller=new AbortController();
+    api<Report>("ai/queue",{signal:controller.signal}).then(r=>{if(!controller.signal.aborted)setReport(r);}).catch(e=>{if(!controller.signal.aborted)setBatchError(errorText(e));});
+    return ()=>controller.abort();
+  },[tab,reload,running]);
+
   async function addJob(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();setSaving(true);setFormError("");
     try {
@@ -115,11 +123,12 @@ export default function Home() {
         <button className={tab==="queue"?"active":""} onClick={()=>setTab("queue")}>02　AI-очередь</button>
         <button className={tab==="add"?"active":""} onClick={()=>setTab("add")}>03　Добавить</button>
         <button className={tab==="import"?"active":""} onClick={()=>setTab("import")}>04　Источники</button>
+        <button className={tab==="scheduler"?"active":""} onClick={()=>setTab("scheduler")}>05　Планировщик</button>
       </nav>
       <div className="local"><span className={health?"dot good":"dot"}/>{health?"Backend подключён":"Нет связи с backend"}<small>{health?.model ?? "127.0.0.1:8010"}</small></div>
     </aside>
     <main>
-      <header><div><div className="eyebrow">Рабочее пространство / Поиск работы</div><h1>{tab==="jobs"?"Вакансии":tab==="queue"?"AI-очередь":tab==="import"?"Импорт вакансий":"Новая вакансия"}</h1><p>Оценивайте предложения и готовьте отклики локально.</p></div><button className="secondary" onClick={()=>setReload(n=>n+1)}>Обновить</button></header>
+      <header><div><div className="eyebrow">Рабочее пространство / Поиск работы</div><h1>{tab==="jobs"?"Вакансии":tab==="queue"?"AI-очередь":tab==="import"?"Импорт вакансий":tab==="scheduler"?"Планировщик":"Новая вакансия"}</h1><p>Оценивайте предложения и готовьте отклики локально.</p></div><button className="secondary" onClick={()=>setReload(n=>n+1)}>Обновить</button></header>
       {health && !health.profile_configured && <div role="alert" className="notice">Не найден config.local.json. Настройте профиль перед AI-анализом.</div>}
       <section className="metrics" aria-label="Статистика">
         {[["Всего",stats?.total],["В работе",count(["new","review","draft"])],["Отклик / далее",count(["applied","rejected","interview","offer"])],["Собеседования",count(["interview"])]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value ?? "—"}</strong></div>)}
@@ -146,6 +155,7 @@ export default function Home() {
           <MailImport onImported={()=>{setReload(n=>n+1);setPage(0);}}/>
         </>
       )}
+      {tab==="scheduler" && <SchedulerPanel/>}
       {tab==="queue" && <section className="panel"><h2>Подготовить AI-очередь</h2><p>Оценка и письмо формируются локальной моделью. Отклики не отправляются.</p><form onSubmit={runBatch} className="filters batch">
         <label>Кандидатов на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.valueAsNumber}))}/></label>
         <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.valueAsNumber}))}/></label>
