@@ -25,9 +25,10 @@ def ensure(db):
 
 
 def applications(db):
+    ensure(db)
     return [dict(row) for row in db.execute("""
         SELECT j.id,j.title,j.company,j.url,j.track,j.status,
-          (SELECT min(h.created_at) FROM history h WHERE h.job_id=j.id AND h.status='applied') AS applied_at,
+          (SELECT min(h.created_at) FROM history h WHERE h.job_id=j.id AND h.status='applied' AND NOT EXISTS (SELECT 1 FROM reply_review_events e WHERE e.history_id=h.id)) AS applied_at,
           (SELECT max(h.created_at) FROM history h WHERE h.job_id=j.id AND h.status IN ('applied','rejected','interview','offer')) AS last_event_at,
           (SELECT h.note FROM history h WHERE h.job_id=j.id ORDER BY h.id DESC LIMIT 1) AS last_note
         FROM jobs j WHERE j.status IN ('applied','rejected','interview','offer')
