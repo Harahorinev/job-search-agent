@@ -37,3 +37,38 @@ class AIRotationTests(unittest.TestCase):
         second=prepare(self.db,self.cfg,"test",limit=1)
         self.assertEqual(second["assessments"][0]["id"],"hh:1")
         self.assertEqual(second["new_attempts"],1)
+
+    @patch("ai_batch.request_json")
+    def test_unlimited_mode_reuses_cache(self, ask):
+        ask.return_value={"score":90,"matches":["React"],"gaps":[],"unknowns":[]}
+        result=prepare(self.db,self.cfg,"test",limit=0,per_track=3)
+        self.assertEqual(result["new_attempts"],3)
+        self.assertEqual(result["remaining"],0)
+        self.assertEqual(len(result["queue"]),3)
+        result=prepare(self.db,self.cfg,"test",limit=0,per_track=3)
+        self.assertEqual(result["new_attempts"],0)
+        self.assertEqual(ask.call_count,3)
+
+    @patch("ai_batch.request_json")
+    def test_stop_after_first_inference_keeps_cache(self, ask):
+        ask.return_value={"score":90,"matches":["React"],"gaps":[],"unknowns":[]}
+        result=prepare(self.db,self.cfg,"test",limit=0,stop_requested=lambda:ask.call_count>=1)
+        self.assertTrue(result["stopped"])
+        self.assertEqual(ask.call_count,1)
+        result=prepare(self.db,self.cfg,"test",limit=0,per_track=3)
+        self.assertEqual(result["new_attempts"],2)
+        self.assertEqual(result["cache_hits"],1)
+        self.assertEqual(result["assessed"],3)
+
+    def test_skill_levels_are_optional_and_verified(self):
+        from ollama_preview import analysis_payload
+        job=dict(self.db.execute("SELECT * FROM jobs LIMIT 1").fetchone())
+        profile=self.cfg["tracks"]["frontend"]
+        before=analysis_payload(job,profile,"test")
+        profile["skill_levels"]={"React":"advanced"}
+        after=analysis_payload(job,profile,"test")
+        self.assertNotEqual(before,after)
+        self.assertEqual(json.loads(after["messages"][1]["content"])["verified_profile"]["skill_levels"],{"React":"advanced"})
+        profile["skill_levels"]={"Rust":"advanced"}
+        with self.assertRaises(ValueError):
+            analysis_payload(job,profile,"test")
