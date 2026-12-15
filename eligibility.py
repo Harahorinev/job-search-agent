@@ -1,0 +1,44 @@
+"""Conservative deterministic prefilter; never deletes vacancies or changes status."""
+import re
+
+FRONT = re.compile(r"front[ -]?end|фронт[ -]?енд|фронтенд|react|next\.js|typescript|javascript|веб[ -]?разработ|разработчик интерфейс", re.I)
+AI = re.compile(r"\b(?:ai|ml|llm|rag|nlp)\b|machine learning|deep learning|data scientist|машинн\w* обучен|искусственн\w* интеллект|нейросет|генеративн\w* (?:ии|модел)|\bии\b", re.I)
+OFF_TRACK = re.compile(r"\b(?:devops|sre|qa|tester|test automation|tessa|1с|1c)\b|тестиров|системн\w* администрат", re.I)
+JUNIOR = re.compile(r"\b(?:junior|intern|internship|trainee)\b|стаж[её]р|стажировк|младш\w* разработ", re.I)
+MIXED_LEVEL = re.compile(r"\b(?:middle|senior|lead)\b|средн\w* уровень|старш|ведущ", re.I)
+GENERIC = re.compile(r"разработчик|инженер|developer|engineer|программист", re.I)
+REMOTE = re.compile(r"удал[её]н|\bremote\b|дистанционн", re.I)
+OFFICE_ONLY = re.compile(r"только в офисе|без удал[её]н|не предусмотрена удал[её]н|office only|on[ -]?site only", re.I)
+
+
+def exclusion(job, config):
+    title = str(job.get("title") or "")
+    description = str(job.get("description") or "")
+    track = job.get("track")
+    if JUNIOR.search(title) and not MIXED_LEVEL.search(title):
+        return "junior"
+    if OFF_TRACK.search(title):
+        return "off_track"
+    if track == "frontend" and AI.search(title) and not FRONT.search(title):
+        return "off_track"
+    if track == "ai" and FRONT.search(title) and not AI.search(title):
+        return "off_track"
+    if GENERIC.search(title):
+        if track == "frontend" and not FRONT.search(title) and not FRONT.search(description):
+            return "missing_frontend_focus"
+        if track == "ai" and not AI.search(title):
+            if not AI.search(description) or re.search(r"\bWMS\b|складск\w* (?:систем|логистик)", description, re.I):
+                return "missing_ai_focus"
+    # Salary maximum is a hard ceiling only if supplied in rubles. A lower bound
+    # alone, unknown currency, and foreign annual salaries must not be compared.
+    minimum = int(config.get("min_salary_rub", 150000))
+    currency = str(job.get("currency") or "").upper()
+    maximum = job.get("salary_to")
+    if currency in ("RUR", "RUB") and maximum is not None and 0 < maximum < minimum:
+        return "salary_below_minimum"
+    # Geography is opt-in. Never infer that unknown location means on-site.
+    city = str(config.get("preferred_city") or "").strip().casefold()
+    region = re.search(r"(?im)^Регион:\s*([^\n]+)", description)
+    if city and region and city not in region.group(1).casefold() and OFFICE_ONLY.search(description):
+        return "onsite_other_region"
+    return None
