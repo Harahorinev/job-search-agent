@@ -1,0 +1,7 @@
+From: demo@example.org
+To: demo@example.org
+Subject: Demo job notification (fictional)
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body><p>Demo data only</p><a href="https://hh.ru/vacancy/123456789?from=demo">Senior React Developer</a><p><a href="https://hh.ru/vacancy/123456790">AI Engineer</a></p></body></html>

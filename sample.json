@@ -1,0 +1,4 @@
+[
+  {"id":"demo:1","title":"Senior Frontend React","company":"Demo Frontend","url":"","description":"React, Next.js, TypeScript, Redux, Jest, REST, GraphQL. Удалённая работа.","salary_from":200000,"currency":"RUR","gross":false},
+  {"id":"demo:2","title":"AI Engineer","company":"Demo AI","url":"","description":"Python, RAG, LLM, LangChain, FastAPI, Docker, PostgreSQL.","salary_from":180000,"currency":"RUR","gross":false}
+]

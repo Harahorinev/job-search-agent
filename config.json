@@ -1,0 +1,19 @@
+{
+  "salary_target": 190000,
+  "period_days": 7,
+  "queries": ["React frontend", "React Native", "AI Engineer", "LLM Engineer", "Python RAG"],
+  "tracks": {
+    "frontend": {
+      "titles": ["frontend", "фронтенд", "front-end", "React Native", "React"],
+      "skills": ["React", "Next.js", "TypeScript", "React Native", "Redux", "Jest", "REST", "GraphQL"],
+      "verified_skills": [],
+      "verified_summary": ""
+    },
+    "ai": {
+      "titles": ["AI Engineer", "LLM", "ML Engineer", "AI", "RAG"],
+      "skills": ["Python", "RAG", "LLM", "LangChain", "LangGraph", "FastAPI", "PyTorch", "Docker", "PostgreSQL"],
+      "verified_skills": [],
+      "verified_summary": ""
+    }
+  }
+}
