@@ -43,6 +43,14 @@ def score_job(job, config):
         if job.get('currency') == 'RUR' and job.get('gross') in (False,0) and job.get('salary_from') is not None and job['salary_from'] >= config['salary_target']:
             score += 10
         candidates.append((score, track, matches))
+    if str(job.get('id','')).startswith('habr:'):
+        from eligibility import FRONT, AI
+        front, ai = bool(FRONT.search(title)), bool(AI.search(title))
+        if front != ai:
+            preferred = 'frontend' if front else 'ai'
+            for candidate in candidates:
+                if candidate[1] == preferred:
+                    return candidate
     return max(candidates, key=lambda x:x[0])
 
 def store(db, job, config):
