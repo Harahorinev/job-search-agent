@@ -54,8 +54,10 @@ def match_title_company(reply, jobs):
 
 def replies(db):
     from reply_ai import ensure as ensure_ai
+    import reply_drafts
     ensure(db)
     ensure_ai(db)
+    reply_drafts.ensure(db)
     jobs=applications(db)
     known={job["id"] for job in jobs}
     result=[]
@@ -66,6 +68,7 @@ def replies(db):
         item=dict(row)
         ai=item.pop("ai_result")
         item["classification"]=json.loads(ai) if ai else None
+        item["draft"]=reply_drafts.lookup(db,item["id"])
         if item["suggested_job_id"] in known:
             item["match_basis"]=item["match_basis"] or "vacancy_link"
         else:
