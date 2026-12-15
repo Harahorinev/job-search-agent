@@ -93,3 +93,37 @@ def archive(metadata,pdf):
         z.writestr("cover-letter.txt",metadata["letter"])
         z.writestr("vacancy.txt",metadata["title"]+"\n"+(metadata["url"] or "")+"\n"+metadata["subject"])
     return buf.getvalue()
+
+def send_pack(db,config,root,job_id,resume_id,fingerprint,recipient,confirmed):
+    """Send exactly the reviewed saved letter and PDF; record before SMTP."""
+    from email.message import EmailMessage
+    from email.utils import make_msgid
+    from mail_adapter import credentials, deliver
+
+    if not confirmed or not re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+",recipient):
+        raise ValueError("Confirm one verified employer email address")
+    user,password = credentials()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        meta,pdf = prepare_pack(db,config,root,job_id,resume_id)
+        if meta["fingerprint"] != fingerprint:
+            raise ValueError("Package changed; review it again")
+        msg = EmailMessage()
+        msg["From"],msg["To"],msg["Subject"] = user,recipient,meta["subject"]
+        msg["Message-ID"] = make_msgid()
+        msg.set_content(meta["letter"])
+        msg.add_attachment(pdf,maintype="application",subtype="pdf",filename=meta["filename"])
+        db.execute("INSERT INTO email_outbox(job_id,recipient,message_id,state) VALUES (?,?,?,'pending')",
+                   (job_id,recipient,str(msg["Message-ID"])))
+    try:
+        deliver(msg,password)
+    except Exception:
+        with db:
+            db.execute("UPDATE email_outbox SET state='uncertain' WHERE job_id=?",(job_id,))
+        return {"state":"uncertain","message":"SMTP outcome unknown; inspect Sent mail before any further action."}
+    with db:
+        db.execute("UPDATE email_outbox SET state='accepted' WHERE job_id=?",(job_id,))
+        db.execute("UPDATE jobs SET status='applied' WHERE id=? AND status IN ('new','review','draft')",(job_id,))
+        db.execute("INSERT INTO history(job_id,status,note) VALUES (?,'applied',?)",
+                   (job_id,"SMTP принял письмо: "+str(msg["Message-ID"])))
+    return {"state":"accepted","message":"SMTP accepted the message; delivery or reading is not confirmed."}
