@@ -73,7 +73,13 @@ def eligible_job(db, job_id):
         raise LookupError("Vacancy not found")
     if row["status"] not in ACTIVE or db.execute("SELECT 1 FROM email_outbox WHERE job_id=?",(job_id,)).fetchone():
         raise ValueError("Application already submitted or has an outbox attempt")
+    if job_is_inactive_board(row):
+        raise ValueError("Vacancy no longer qualifies in the latest career board feed")
     return dict(row)
+
+
+def job_is_inactive_board(row):
+    return row["id"].startswith(("greenhouse:","lever:","ashby:")) and (row["description"] or "").startswith("Источник ATS: вакансия не входит в последнюю полную подходящую выдачу.")
 
 
 def overview(db, config, root, job_id):
@@ -125,6 +131,8 @@ def send_pack(db,config,root,job_id,resume_id,fingerprint,recipient,confirmed,*,
 
     if not confirmed or not re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+",recipient):
         raise ValueError("Confirm one verified employer email address")
+    if job_id.startswith(("greenhouse:","lever:","ashby:")):
+        raise ValueError("Apply via the official career board form")
     user,password = credentials()
     with db:
         db.execute("BEGIN IMMEDIATE")
