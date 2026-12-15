@@ -100,3 +100,22 @@ class ApiTests(unittest.TestCase):
             db.close()
         self.assertEqual(self.client.post("/api/jobs/hh:123/letter",json={"letter":"Draft"}).status_code,409)
         self.assertEqual(self.client.post("/api/jobs/hh:123/status",json={"status":"review"}).status_code,409)
+
+    def test_description_enrichment_preserves_draft_and_blocks_applied(self):
+        db=connect(self.db)
+        try:
+            db.execute("INSERT INTO jobs(id,title,url,description,track,status,letter) VALUES (?,?,?,?,?,?,?)",
+                       ("habr:1","Frontend React","https://career.habr.com/vacancies/1",
+                        "Источник: Хабр Карьера (RSS)\nКраткое описание","frontend","draft","Reviewed"))
+            db.commit()
+        finally:
+            db.close()
+        path="/api/jobs/habr:1"
+        self.assertEqual(self.client.post(path+"/description",json={"description":"short"}).status_code,422)
+        response=self.client.post(path+"/description",json={"description":"React и TypeScript. Разработка интерфейсов, удалённая работа."})
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Описание уточнено пользователем:",response.json()["description"])
+        self.assertEqual(response.json()["letter"],"Reviewed")
+        self.assertEqual(response.json()["status"],"draft")
+        self.client.post(path+"/status",json={"status":"applied","confirmed":True,"note":"Confirmed manually"})
+        self.assertEqual(self.client.post(path+"/description",json={"description":"React and TypeScript, full remote position."}).status_code,409)
