@@ -450,6 +450,8 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 return {"classification":result,"cache_hit":hit}
         except LookupError:
             raise HTTPException(404,"Письмо не найдено или уже обработано")
+        except reply_ai.ReplyAIError as exc:
+            raise HTTPException(502,"Локальная AI-классификация: "+str(exc))
         except (ValueError,TypeError,KeyError,OSError) as exc:
             raise HTTPException(502,"Локальная AI-классификация не выполнена: "+type(exc).__name__)
         finally:
