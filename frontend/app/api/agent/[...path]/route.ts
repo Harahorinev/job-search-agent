@@ -17,7 +17,7 @@ async function proxy(request: NextRequest, context: Context) {
   const isPost = request.method === "POST";
   const jobPath = path[0] === "jobs" && /^[a-zA-Z0-9:_-]+$/.test(path[1] ?? "");
   const allowed = isPost
-    ? ["jobs", "ai/queue", "import/mail"].includes(route) ||
+    ? ["jobs", "ai/queue", "import/mail", "sources/jobicy"].includes(route) ||
       (jobPath && path.length === 3 && ["letter", "status"].includes(path[2]))
     : ["health", "jobs", "stats"].includes(route) ||
       (jobPath && (path.length === 2 || (path.length === 3 && path[2] === "history")));
@@ -40,7 +40,7 @@ async function proxy(request: NextRequest, context: Context) {
       method: request.method, body,
       headers: isPost ? { "Content-Type": "application/json" } : {},
       cache: "no-store", redirect: "error",
-      signal: AbortSignal.timeout(route === "ai/queue" ? 600000 : 15000),
+      signal: AbortSignal.timeout(route === "ai/queue" ? 600000 : route === "sources/jobicy" ? 45000 : 15000),
     });
     return new NextResponse(await response.text(), {
       status: response.status,
