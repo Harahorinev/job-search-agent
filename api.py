@@ -38,6 +38,8 @@ class SchedulerInput(BatchRequest):
     jobicy: bool = True
     trudvsem: bool = False
     habr: bool = False
+    habr_details: bool = False
+    habr_details_limit: int = Field(default=5, ge=1, le=5)
     gmail_label: str | None = Field(default=None, max_length=80)
     once: bool = False
 
@@ -119,7 +121,9 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
 
     @app.post("/api/scheduler/start")
     def scheduler_start(data: SchedulerInput):
-        config()
+        cfg = config()
+        if data.habr_details and cfg.get("habr_public_details_allowed") is not True:
+            raise HTTPException(422, "Загрузка карточек Хабра не разрешена в config.local.json")
         if not scheduler.start(data.model_dump(exclude={"once","refresh"}), once=data.once):
             raise HTTPException(409, "Планировщик уже запущен")
         return scheduler.status()
