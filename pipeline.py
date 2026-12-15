@@ -1,0 +1,159 @@
+"""Local pipeline. Scheduling is opt-in and stops with the API process."""
+import json
+import time
+from contextlib import closing
+from threading import Event, Lock, Thread
+
+from agent import connect
+from ai_batch import prepare
+from sources import sync_jobicy, sync_gmail
+
+
+def ensure_tables(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS queue_snapshot (
+        id INTEGER PRIMARY KEY CHECK(id=1), report TEXT NOT NULL, updated REAL NOT NULL
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS pipeline_runs (
+        id INTEGER PRIMARY KEY, started REAL NOT NULL, finished REAL,
+        state TEXT NOT NULL, report TEXT NOT NULL DEFAULT '{}'
+    )""")
+    db.commit()
+
+
+def save_queue(db, report):
+    ensure_tables(db)
+    with db:
+        db.execute("""INSERT INTO queue_snapshot VALUES (1,?,?)
+            ON CONFLICT(id) DO UPDATE SET report=excluded.report,updated=excluded.updated""",
+            (json.dumps(report,ensure_ascii=False),time.time()))
+
+
+def read_queue(db):
+    ensure_tables(db)
+    row = db.execute("SELECT report,updated FROM queue_snapshot WHERE id=1").fetchone()
+    if not row:
+        return {"queue":[],"errors":[],"assessed":0,"cache_hits":0,"updated_at":None}
+    result = json.loads(row[0])
+    active = []
+    for candidate in result["queue"]:
+        job = db.execute("""SELECT title,url,track,letter FROM jobs WHERE id=?
+            AND status IN ('new','review','draft')
+            AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.job_id=jobs.id)""",
+            (candidate["id"],)).fetchone()
+        if job is None or job[0] != candidate["title"] or job[1] != candidate["url"] or job[2] != candidate["track"]:
+            continue
+        if job[3]:
+            candidate = {**candidate,"letter":job[3],"letter_source":"existing"}
+        active.append(candidate)
+    return {**result,"queue":active,"updated_at":row[1]}
+
+
+def recent_runs(db):
+    ensure_tables(db)
+    return [{**dict(row),"report":json.loads(row["report"])} for row in
+            db.execute("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 20")]
+
+
+def run_cycle(db, cfg, model, options):
+    ensure_tables(db)
+    with db:
+        run_id = db.execute("INSERT INTO pipeline_runs(started,state) VALUES (?,'running')",(time.time(),)).lastrowid
+    report = {"sources":{},"errors":[]}
+    def step(name, action):
+        try:
+            report["sources"][name] = action()
+        except Exception as exc:
+            db.rollback()
+            report["errors"].append({"stage":name,"error":type(exc).__name__})
+    try:
+        if options.get("jobicy"):
+            step("jobicy",lambda:sync_jobicy(db,cfg))
+        if options.get("gmail_label"):
+            step("gmail",lambda:sync_gmail(db,cfg,options["gmail_label"]))
+        if options.get("trudvsem"):
+            from trudvsem_source import sync_trudvsem
+            step("trudvsem",lambda:sync_trudvsem(db,cfg))
+        try:
+            result = prepare(db,cfg,model,options["limit"],options["min_score"],options["per_track"],False)
+            save_queue(db,result)
+            report["ai"] = {k:result[k] for k in ("assessed","cache_hits","errors")}
+            report["ai"]["queued"] = len(result["queue"])
+            if result["errors"]:
+                report["errors"].append({"stage":"ai","error":"PartialFailure"})
+        except Exception as exc:
+            db.rollback()
+            report["errors"].append({"stage":"ai","error":type(exc).__name__})
+    finally:
+        with db:
+            db.execute("UPDATE pipeline_runs SET finished=?,state=?,report=? WHERE id=?",
+                (time.time(),"partial" if report["errors"] else "success",
+                 json.dumps(report,ensure_ascii=False),run_id))
+    return report
+
+
+class Scheduler:
+    def __init__(self, db_path, config, model, batch_lock):
+        self.db_path, self.config, self.model, self.batch_lock = db_path,config,model,batch_lock
+        self.guard = Lock()
+        self.stop_event = Event()
+        self.thread = None
+        self.options = None
+        self.running_cycle = False
+        self.next_at = None
+        self.error = None
+
+    def status(self):
+        with self.guard:
+            active = self.thread is not None and self.thread.is_alive()
+            return {"active":active,"stopping":active and self.stop_event.is_set(),
+                    "running_cycle":self.running_cycle,"next_at":self.next_at,
+                    "options":self.options,"error":self.error}
+
+    def start(self, options, once=False):
+        with self.guard:
+            if self.thread is not None and self.thread.is_alive():
+                return False
+            self.stop_event.clear()
+            self.options = dict(options)
+            self.error = None
+            self.next_at = None
+            self.thread = Thread(target=self._loop,args=(dict(options),once),daemon=True)
+            self.thread.start()
+            return True
+
+    def stop(self):
+        with self.guard:
+            self.stop_event.set()
+            self.next_at = None
+
+    def _loop(self, options, once):
+        try:
+            while not self.stop_event.is_set():
+                if self.batch_lock.acquire(blocking=False):
+                    with self.guard:
+                        self.running_cycle = True
+                        self.next_at = None
+                    try:
+                        cfg = self.config()
+                        with closing(connect(self.db_path)) as db:
+                            run_cycle(db,cfg,self.model,options)
+                    except Exception as exc:
+                        with self.guard:
+                            self.error = type(exc).__name__
+                    finally:
+                        self.batch_lock.release()
+                        with self.guard:
+                            self.running_cycle = False
+                else:
+                    with self.guard:
+                        self.error = "AI processing already running; cycle skipped"
+                if once or self.stop_event.is_set():
+                    break
+                delay = options["interval_minutes"]*60
+                with self.guard:
+                    self.next_at = time.time()+delay
+                self.stop_event.wait(delay)
+        finally:
+            with self.guard:
+                self.next_at = None
+                self.running_cycle = False
