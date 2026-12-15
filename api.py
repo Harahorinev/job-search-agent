@@ -12,7 +12,7 @@ from threading import Lock, Thread
 from uuid import uuid4
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from agent import connect, store
@@ -21,6 +21,7 @@ from ai_batch import prepare
 from sources import sync_jobicy, jobicy_status
 from pipeline import Scheduler, save_queue, read_queue, recent_runs
 import tracker
+import application_pack as packs
 from analytics import report as analytics_report
 
 ROOT = Path(__file__).resolve().parent
@@ -77,6 +78,13 @@ class ReplyResolution(BaseModel):
     confirmed: bool = False
     dismiss: bool = False
     reason: str | None = Field(default=None, max_length=40)
+
+
+class SendPackInput(BaseModel):
+    resume_id: str = Field(min_length=1,max_length=60)
+    fingerprint: str = Field(min_length=64,max_length=64)
+    recipient: str = Field(min_length=3,max_length=320)
+    confirmed: bool = False
 
 
 class MailInput(BaseModel):
@@ -203,6 +211,50 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                     job[key] = value
             store(db, job, cfg)
             return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    @app.get("/api/jobs/{job_id}/package")
+    def package_overview(job_id: str, resume_id: str | None = Query(None,max_length=60)):
+        cfg = config()
+        try:
+            with closing(connect(db_path)) as db:
+                if resume_id is None:
+                    return packs.overview(db,cfg,config_path.parent,job_id)
+                metadata,_ = packs.prepare_pack(db,cfg,config_path.parent,job_id,resume_id)
+                return metadata
+        except LookupError:
+            raise HTTPException(404,"Vacancy not found")
+        except (ValueError,OSError) as exc:
+            raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else "Cannot read local resume")
+
+    @app.get("/api/jobs/{job_id}/package/download")
+    def package_download(job_id: str, resume_id: str = Query(max_length=60), fingerprint: str = Query(min_length=64,max_length=64)):
+        cfg = config()
+        try:
+            with closing(connect(db_path)) as db:
+                metadata,pdf = packs.prepare_pack(db,cfg,config_path.parent,job_id,resume_id)
+                if metadata["fingerprint"] != fingerprint:
+                    raise ValueError("Package changed; review it again")
+                return Response(packs.archive(metadata,pdf),media_type="application/zip",
+                                headers={"Content-Disposition":"attachment; filename=application.zip","Cache-Control":"no-store"})
+        except LookupError:
+            raise HTTPException(404,"Vacancy not found")
+        except (ValueError,OSError) as exc:
+            raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else "Cannot read local resume")
+
+    @app.post("/api/jobs/{job_id}/package/send")
+    def package_send(job_id: str, data: SendPackInput):
+        cfg = config()
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409,"Wait for the current batch or scheduler cycle")
+        try:
+            with closing(connect(db_path)) as db:
+                return packs.send_pack(db,cfg,config_path.parent,job_id,data.resume_id,data.fingerprint,data.recipient.strip(),data.confirmed)
+        except LookupError:
+            raise HTTPException(404,"Vacancy not found")
+        except (ValueError,OSError,sqlite3.IntegrityError) as exc:
+            raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else "Cannot prepare package or duplicate submission")
+        finally:
+            batch_lock.release()
 
     @app.post("/api/jobs/{job_id}/description")
     def update_description(job_id: str, data: DescriptionInput):
