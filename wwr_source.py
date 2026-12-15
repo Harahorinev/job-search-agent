@@ -12,7 +12,7 @@ from agent import store
 from sources import plain, ensure_source_tables
 from habr_source import items
 from ollama_preview import NoRedirect
-from eligibility import OFF_TRACK, NON_ENGINEERING, JUNIOR, MIXED_LEVEL
+from eligibility import OFF_TRACK, NON_ENGINEERING, JUNIOR, MIXED_LEVEL, exclusion
 
 URL = "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss"
 COOLDOWN = 6 * 3600
@@ -66,8 +66,10 @@ def normalize(item, config, now):
     desc = ("Источник: We Work Remotely\nОригинал: "+url+
             "\nРегион: "+region+"\nФормат: remote\nДата публикации: "+date.isoformat()+
             "\nРабота из страны кандидата и условия найма требуют проверки работодателем.\n\n"+body)
-    return dict(id="wwr:"+match.group(1),title=title,company=company[:300],
-                url=url,description=desc[:28000]),None
+    job = dict(id="wwr:"+match.group(1),title=title,company=company[:300],
+               url=url,description=desc[:28000])
+    reason = exclusion(dict(job,track="frontend"),config)
+    return (None,reason) if reason else (job,None)
 
 
 def sync_wwr(db,config):
