@@ -4,14 +4,14 @@ from email.message import EmailMessage
 from unittest.mock import patch, MagicMock
 
 from inspect_mail import inspect
-from ollama_preview import payload, preview, validate
+from ollama_preview import payload, preview, validate, validate_letter
 
 
 class PreviewTests(unittest.TestCase):
     def setUp(self):
         self.job = {"title": "Developer", "description": "Python", "company": "Example"}
         self.profile = {"verified_skills": ["Python"], "verified_summary": ""}
-        self.result = {"score": 70, "matches": ["Python"], "gaps": [], "unknowns": [], "letter": "Здравствуйте!"}
+        self.result = {"score": 70, "matches": ["Python"], "gaps": [], "unknowns": [], "letter": "Здравствуйте! Меня заинтересовала вакансия, у меня есть опыт Python."}
 
     def test_mail_deduplicates_and_does_not_expose_title(self):
         msg = EmailMessage()
@@ -38,12 +38,17 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(dict(self.result, letter=" "))
 
+    def test_letter_rejects_recruiter_analysis(self):
+        with self.assertRaises(ValueError):
+            validate_letter({"letter": "Профиль кандидата демонстрирует сильное соответствие требованиям этой вакансии."})
+
     @patch("ollama_preview.build_opener")
     def test_preview_offline(self, opener):
         response = MagicMock()
-        response.read.return_value = json.dumps({"message": {"content": json.dumps(self.result)}}).encode()
+        response.read.side_effect = [json.dumps({"message": {"content": json.dumps(result)}}).encode() for result in ({k: v for k, v in self.result.items() if k != "letter"}, {"letter": self.result["letter"]})]
         opener.return_value.open.return_value.__enter__.return_value = response
         self.assertEqual(preview(self.job, self.profile, "example"), self.result)
+        self.assertEqual(opener.return_value.open.call_count, 2)
         req = opener.return_value.open.call_args.args[0]
         self.assertEqual(req.full_url, "http://127.0.0.1:11434/api/chat")
         body = json.loads(req.data)
