@@ -6,8 +6,10 @@ type Application={id:string;title:string;company:string|null;url:string|null;tra
 type Classification={kind:string;evidence:string;summary:string;next_action:string;suggested_status:string|null};
 const kinds:Record<string,string>={interview:"Приглашение на собеседование",rejection:"Отказ",test_task:"Тестовое задание",question:"Уточняющие вопросы",offer:"Оффер",acknowledgment:"Подтверждение получения",other:"Другое",unclear:"Неоднозначный ответ"};
 const matchLabels:Record<string,string>={thread:"Совпадение ID отправленного письма",vacancy_link:"Прямая ссылка на вакансию",title_company:"Совпадение названия и компании (предположение)",conflict:"Противоречивые совпадения — проверьте вручную"};
-type Reply={id:string;subject:string;sender:string;excerpt:string;received_at:string;suggested_job_id:string|null;classification?:Classification|null;match_basis?:string|null};
-type Data={applications:Application[];replies:Reply[]};
+type Draft={body:string;language:"ru"|"en";source:string;updated_at:string|null};
+type ReviewedDraft=Draft&{id:string;subject:string;sender:string};
+type Reply={id:string;subject:string;sender:string;excerpt:string;received_at:string;suggested_job_id:string|null;classification?:Classification|null;match_basis?:string|null;draft?:Draft|null};
+type Data={applications:Application[];replies:Reply[];reviewed_drafts?:ReviewedDraft[]};
 const labels:Record<string,string>={applied:"Отклик отправлен / ответ без решения",rejected:"Отказ",interview:"Собеседование",offer:"Оффер"};
 async function request<T>(path:string,body?:object,signal?:AbortSignal):Promise<T>{
   const res=await fetch("/api/agent/"+path,{cache:"no-store",signal,...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -16,6 +18,50 @@ async function request<T>(path:string,body?:object,signal?:AbortSignal):Promise<
   return data;
 }
 const errorText=(e:unknown)=>e instanceof Error?e.message:"Неизвестная ошибка";
+function DraftEditor({ident,initial,disabled=false}:{ident:string;initial:Draft|null|undefined;disabled?:boolean}){
+  const [language,setLanguage]=useState<"ru"|"en">(initial?.language??"ru");
+  const [body,setBody]=useState(initial?.body??"");
+  const [context,setContext]=useState("");
+  const [saved,setSaved]=useState<Draft|null>(initial??null);
+  const [dirty,setDirty]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState("");
+  useEffect(()=>{
+    if(initial&&!dirty&&!busy&&(!saved||saved.body!==initial.body||saved.language!==initial.language||saved.source!==initial.source)){
+      setSaved(initial);setBody(initial.body);setLanguage(initial.language);
+    }
+  },[initial,dirty,busy,saved]);
+  async function generate(){
+    setBusy(true);setNotice("");
+    try{
+      const r=await request<{draft:Draft}>("tracker/replies/"+ident+"/draft",{language,context,preview:true});
+      setBody(r.draft.body);setDirty(true);
+      setNotice(r.draft.source==="ai"?"AI-вариант подготовлен. Проверьте и сохраните.":"Использован нейтральный шаблон. Проверьте и сохраните.");
+    }catch(e){setNotice(errorText(e));}finally{setBusy(false);}
+  }
+  async function save(){
+    setBusy(true);setNotice("");
+    try{
+      const r=await request<{draft:Draft}>("tracker/replies/"+ident+"/draft/save",{language,body});
+      setSaved(r.draft);setBody(r.draft.body);setDirty(false);setNotice("Черновик сохранён локально.");
+    }catch(e){setNotice(errorText(e));}finally{setBusy(false);}
+  }
+  async function copy(){
+    try{await navigator.clipboard.writeText(body);setNotice("Текст скопирован. Отправьте его вручную после проверки.");}
+    catch(e){setNotice(errorText(e));}
+  }
+  return <div className="detail stack"><strong>Черновик ответа рекрутеру</strong>
+    <small>Никаких автоматических отправок. Проверьте оригинал и все факты.</small>
+    <label>Язык<select value={language} disabled={busy||disabled} onChange={e=>{setLanguage(e.target.value as "ru"|"en");setDirty(true);}}><option value="ru">Русский</option><option value="en">English</option></select></label>
+    <label>Уточнения для AI (необязательно)<textarea rows={2} maxLength={2000} value={context} disabled={busy||disabled} onChange={e=>setContext(e.target.value)} placeholder="Например, фактический опыт или удобные варианты времени. Не вводите секреты."/></label>
+    <button className="secondary" type="button" disabled={busy||disabled} onClick={()=>{if(!dirty||!body.trim()||window.confirm("Заменить несохранённый текст новым вариантом?"))void generate();}}>{busy?"Обработка…":"Предложить AI-вариант"}</button>
+    <label>Текст ответа<textarea rows={5} maxLength={4000} value={body} disabled={busy||disabled} onChange={e=>{setBody(e.target.value);setDirty(true);}}/></label>
+    <div className="actions"><button type="button" className="secondary" disabled={busy||disabled||!body.trim()} onClick={()=>void save()}>Сохранить черновик</button><button type="button" className="secondary" disabled={busy||disabled||!body.trim()} onClick={()=>void copy()}>Копировать текст</button></div>
+    {saved&&!dirty&&<small>Сохранён локально · {saved.source==="template"?"шаблон":saved.source==="ai"?"AI":saved.source==="manual"?"редактирование":"резервный шаблон"}</small>}
+    {dirty&&<small>Есть несохранённые изменения</small>}
+    {notice&&<p role="status">{notice}</p>}
+  </div>
+}
 function Review({reply,applications,onSaved}:{reply:Reply;applications:Application[];onSaved:()=>void}){
   const [job,setJob]=useState(reply.suggested_job_id??"");
   const [status,setStatus]=useState("");
@@ -42,6 +88,7 @@ function Review({reply,applications,onSaved}:{reply:Reply;applications:Applicati
     <p className="preserve">{reply.excerpt||"Текстовая часть отсутствует — проверьте оригинал письма."}</p>
     {reply.match_basis&&matchLabels[reply.match_basis]&&<p className="muted">{matchLabels[reply.match_basis]}. Связь требует проверки.</p>}
     {classification?<div className="detail"><strong>AI-подсказка: {kinds[classification.kind]??classification.kind}</strong><p>{classification.summary}</p>{classification.evidence&&<p>Цитата: «{classification.evidence}»</p>}<p>Следующее действие: {classification.next_action}</p><small>Проверьте оригинал: модель может ошибаться, особенно если письмо обрезано.</small>{classification.suggested_status&&<div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setStatus(classification.suggested_status!);setReason("not_stated");setConfirmed(false);}}>Использовать предложенный статус</button></div>}</div>:<button type="button" className="secondary" disabled={busy} onClick={()=>void classify()}>{busy?"Обработка…":"Классифицировать локальным AI"}</button>}
+    <DraftEditor ident={reply.id} initial={reply.draft} disabled={busy}/>
     <form className="stack" onSubmit={(e)=>{e.preventDefault();void save();}}>
       <label>Подтверждённый отклик<select required value={job} onChange={e=>{setJob(e.target.value);setStatus("");setReason("not_stated");setConfirmed(false);}}><option value="">Выберите вакансию</option>{applications.map(a=><option key={a.id} value={a.id}>{a.company||"Компания неизвестна"} — {a.title} ({a.id})</option>)}</select></label>
       <label>Статус после ответа<select required value={status} onChange={e=>{setStatus(e.target.value);setReason("not_stated");setConfirmed(false);}}><option value="">Выберите статус</option>{Object.entries(labels).map(([v,l])=><option value={v} key={v}>{l}</option>)}</select></label>
@@ -86,5 +133,6 @@ export default function TrackerPanel({revision,onChange}:{revision:number;onChan
     <form className="stack" onSubmit={upload}><label>Письмо EML<input type="file" accept=".eml,message/rfc822" required onChange={e=>setFile(e.target.files?.[0]??null)}/></label><button className="secondary" disabled={busy||!file}>{busy?"Импорт…":"Импортировать ответ"}</button></form>
     {notice&&<p role="status">{notice}</p>}
     {data?.replies.map(reply=><Review key={reply.id} reply={reply} applications={data.applications} onSaved={onChange}/>)}
+    {!!data?.reviewed_drafts?.length&&<><h3>Черновики обработанных писем</h3>{data.reviewed_drafts.map(d=><article className="detail" key={d.id}><strong>{d.subject}</strong><small>{d.sender}</small><DraftEditor ident={d.id} initial={d}/></article>)}</>}
   </section>
 }
