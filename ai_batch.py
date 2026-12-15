@@ -1,0 +1,104 @@
+"""Batch local AI assessment and draft generation; never sends applications."""
+import argparse
+import hashlib
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+from ollama_preview import (
+    analysis_payload, letter_payload, request_json, validate_analysis, validate_letter,
+)
+
+
+def cached(db, body, kind, validator, refresh=False):
+    key = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if not refresh:
+        row = db.execute("SELECT result FROM ai_cache WHERE cache_key=?", (key,)).fetchone()
+        if row:
+            return validator(json.loads(row[0])), True
+    raw = request_json(body)
+    result = validator(raw)
+    db.execute(
+        "INSERT INTO ai_cache(cache_key,kind,result) VALUES (?,?,?) "
+        "ON CONFLICT(cache_key) DO UPDATE SET result=excluded.result, created_at=CURRENT_TIMESTAMP",
+        (key, kind, json.dumps(raw, ensure_ascii=False)),
+    )
+    db.commit()
+    return result, False
+
+
+def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=False):
+    db.execute("""CREATE TABLE IF NOT EXISTS ai_cache (
+        cache_key TEXT PRIMARY KEY, kind TEXT NOT NULL, result TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )""")
+    db.commit()
+    report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0}
+    db.row_factory = sqlite3.Row
+    for track, profile in config["tracks"].items():
+        rows = db.execute(
+            """SELECT * FROM jobs WHERE track=? AND status IN ('new','review','draft')
+            AND trim(coalesce(description,'')) <> ''
+            AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.job_id=jobs.id)
+            ORDER BY score DESC, id LIMIT ?""", (track, limit)
+        ).fetchall()
+        ranked = []
+        for row in rows:
+            job = dict(row)
+            try:
+                result, hit = cached(db, analysis_payload(job, profile, model),
+                                     "analysis", validate_analysis, refresh)
+                report["assessed"] += 1
+                report["cache_hits"] += int(hit)
+                if result["score"] >= min_score:
+                    ranked.append((job, result))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                report["errors"].append({"id": job["id"], "stage": "analysis", "error": type(exc).__name__})
+        ranked.sort(key=lambda pair: (-pair[1]["score"], pair[0]["id"]))
+        for job, result in ranked[:per_track]:
+            # Keep the existing human-reviewed draft untouched.
+            letter = job.get("letter") or ""
+            source = "existing" if letter.strip() else "ai"
+            if source == "ai":
+                try:
+                    letter, hit = cached(db, letter_payload(job, profile, model),
+                                         "letter", validate_letter, refresh)
+                    report["cache_hits"] += int(hit)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    report["errors"].append({"id": job["id"], "stage": "letter", "error": type(exc).__name__})
+                    continue
+            report["queue"].append({"id": job["id"], "title": job["title"], "url": job["url"],
+                                    "track": track, **result, "letter": letter, "letter_source": source})
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", default="jobs.sqlite3")
+    parser.add_argument("--config", default="config.local.json")
+    parser.add_argument("--model", default="qwen3.5:9b")
+    parser.add_argument("--limit", type=int, default=30, help="Max assessment candidates per track")
+    parser.add_argument("--min-score", type=int, default=70)
+    parser.add_argument("--per-track", type=int, default=10)
+    parser.add_argument("--refresh", action="store_true", help="Ignore cached results")
+    args = parser.parse_args()
+    if not (1 <= args.limit <= 200 and 0 <= args.min_score <= 100 and 1 <= args.per_track <= 50):
+        parser.error("Invalid limit, min-score or per-track")
+    try:
+        config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+        uri = Path(args.db).resolve().as_uri() + "?mode=rw"
+        db = sqlite3.connect(uri, uri=True)
+        try:
+            report = prepare(db, config, args.model, args.limit, args.min_score, args.per_track, args.refresh)
+        finally:
+            db.close()
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1 if report["errors"] else 0
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+        print(f"Ошибка batch: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
