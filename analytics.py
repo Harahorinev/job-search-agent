@@ -34,7 +34,7 @@ def report(db, days=0, now=None):
     now = now or datetime.now(timezone.utc)
     jobs = [dict(r) for r in db.execute("SELECT id,track,status FROM jobs WHERE status IN ('applied','rejected','interview','offer')")]
     history = defaultdict(list)
-    for r in db.execute("""SELECT h.job_id,h.status,h.created_at FROM history h
+    for r in db.execute("""SELECT h.id,h.job_id,h.status,h.created_at FROM history h
         JOIN jobs j ON j.id=h.job_id WHERE j.status IN ('applied','rejected','interview','offer')
         AND h.status IN ('applied','rejected','interview','offer') ORDER BY h.id"""):
         history[r["job_id"]].append(dict(r))
@@ -43,15 +43,15 @@ def report(db, days=0, now=None):
         LEFT JOIN reply_review_events e ON i.id=e.reply_id LEFT JOIN history h ON h.id=e.history_id
         WHERE i.state='reviewed' ORDER BY e.reviewed_at,e.history_id"""):
         reviewed[r["job_id"]].append(dict(r))
+    reply_history = {r[0] for r in db.execute("SELECT history_id FROM reply_review_events")}
     rows = []
     undated = 0
     for job in jobs:
         events = history[job["id"]]
         replies = reviewed[job["id"]]
-        dates = [parse_time(e["created_at"]) for e in events if e["status"]=="applied"]
+        dates = [parse_time(e["created_at"]) for e in events if e["status"]=="applied" and e["id"] not in reply_history]
         dates = [d for d in dates if d is not None and d <= now]
-        # An informational reply may also have an applied status; exclude its history ID
-        # through a separate query below when establishing a submission date.
+        # A reviewed informational reply is not a new submission.
         first = min(dates) if dates else None
         if first is None:
             undated += 1
