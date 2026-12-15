@@ -130,3 +130,24 @@ python3 ai_batch.py --db demo.sqlite3 --config config.local.json --limit 2 --min
 ```
 
 Используйте фактический профиль в config.local.json; для теста допустим явно вымышленный профиль и sample.json. Повторный запуск с теми же параметрами должен использовать кеш. Тесты CI имитируют ответы модели; живую генерацию новых промптов необходимо проверить локально.
+
+## 10. FastAPI backend (локальный MVP)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+JOB_AGENT_DB=demo.sqlite3 python -m uvicorn api:app --host 127.0.0.1 --port 8000
+```
+
+Swagger: http://127.0.0.1:8000/docs. По умолчанию используется jobs.sqlite3; для демонстрации явно указан demo.sqlite3. Для реальной базы уберите JOB_AGENT_DB. Профиль берётся из config.local.json. Не публикуйте API наружу: он рассчитан на одного локального пользователя, без авторизации, CORS и TLS. Для будущего Next.js используем серверный прокси.
+
+- GET /api/health — состояние API и наличие файла профиля (не проверяет Ollama).
+- GET /api/jobs — фильтры track/status, limit/offset.
+- GET /api/jobs/{job_id} — детали вакансии.
+- POST /api/jobs — ручной ввод/обновление вакансии HH по прямой ссылке. Существующий статус и письмо сохраняются.
+- GET /api/stats — количества по направлениям и статусам.
+- POST /api/ai/queue — синхронный пакетный AI-анализ с кешем. Для начала используйте небольшие limit/per_track; одновременно допускается одна обработка на процесс. Запрос может длиться несколько минут, пока модель работает.
+
+Отправки откликов через API пока нет. AI-очередь возвращается в JSON и кешируется, не меняет статусы вакансий.
