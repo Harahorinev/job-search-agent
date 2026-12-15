@@ -18,7 +18,6 @@ from mail_adapter import extract_jobs, read_gmail
 
 ENDPOINT = "https://jobicy.com/api/jobs?" + urlencode({
     "count":100, "geo":"anywhere", "industry":"engineering,data-science",
-    "tag":"frontend,front-end,react,typescript,ai engineer,llm,machine learning,rag",
 })
 TITLE_TERMS = {
     "frontend": ["frontend", "front-end", "front end", "react", "react native", "next.js", "typescript"],
@@ -73,8 +72,10 @@ def normalize(item, config, now, excluded=None):
         return reject("invalid_item")
     ident = str(item.get("id", ""))
     title = plain(item.get("jobTitle"))[:300]
-    if not ident.isdigit() or not any(terms(title, words) for words in TITLE_TERMS.values()):
-        return reject("title_or_id")
+    if not ident.isdigit():
+        return reject("invalid_id")
+    if not any(terms(title, words) for words in TITLE_TERMS.values()):
+        return reject("title")
     url = str(item.get("url", ""))
     try:
         parts = urlsplit(url)
@@ -162,6 +163,7 @@ def sync_jobicy(db, config):
     try:
         data = fetch_jobs()
         report["received"] = len(data["jobs"])
+        report["sample_titles"] = [plain(item.get("jobTitle"))[:150] for item in data["jobs"][:10] if isinstance(item, dict)]
         report["has_more"] = bool(data.get("hasMore") or data.get("nextCursor"))
         with db:
             db.execute("BEGIN IMMEDIATE")
