@@ -140,7 +140,12 @@ export default function Home() {
         <label>Компания<input maxLength={300} value={form.company} onChange={e=>setForm(f=>({...f,company:e.target.value}))}/></label>
         <label>Описание и требования<textarea rows={10} maxLength={30000} value={form.description} onChange={e=>setForm(f=>({...f,description:e.target.value}))}/></label>
         {formError&&<div role="alert" className="notice">{formError}</div>}<button className="primary" disabled={saving}>{saving?"Сохранение…":"Сохранить вакансию"}</button></form></section>}
-      {tab==="import" && <><SourceSync onImported={()=>{setReload(n=>n+1);setPage(0);}}/><MailImport onImported={()=>{setReload(n=>n+1);setPage(0);}}/></>
+      {tab==="import" && (
+        <>
+          <SourceSync onImported={()=>{setReload(n=>n+1);setPage(0);}}/>
+          <MailImport onImported={()=>{setReload(n=>n+1);setPage(0);}}/>
+        </>
+      )}
       {tab==="queue" && <section className="panel"><h2>Подготовить AI-очередь</h2><p>Оценка и письмо формируются локальной моделью. Отклики не отправляются.</p><form onSubmit={runBatch} className="filters batch">
         <label>Кандидатов на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.valueAsNumber}))}/></label>
         <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.valueAsNumber}))}/></label>
