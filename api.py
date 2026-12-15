@@ -22,6 +22,7 @@ from sources import sync_jobicy, jobicy_status
 from pipeline import Scheduler, save_queue, read_queue, recent_runs, load_settings, save_settings
 from local_env import load_mail_env
 import tracker
+import reply_ai
 import application_pack as packs
 from analytics import report as analytics_report
 
@@ -47,6 +48,7 @@ class SchedulerInput(BatchRequest):
     habr_details_limit: int = Field(default=5, ge=1, le=5)
     gmail_label: str | None = Field(default=None, max_length=80)
     replies_label: str | None = Field(default=None, max_length=80)
+    classify_replies: bool = False
     once: bool = False
 
 
@@ -437,6 +439,21 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 return tracker.import_reply(db, raw)
         except (ValueError, binascii.Error, LookupError, TypeError):
             raise HTTPException(422, "Не удалось прочитать письмо")
+
+    @app.post("/api/tracker/replies/{ident}/classify")
+    def classify_reply(ident: str):
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409,"Дождитесь окончания AI-анализа или планировщика")
+        try:
+            with closing(connect(db_path)) as db:
+                result,hit = reply_ai.classify_one(db,ident,model)
+                return {"classification":result,"cache_hit":hit}
+        except LookupError:
+            raise HTTPException(404,"Письмо не найдено или уже обработано")
+        except (ValueError,TypeError,KeyError,OSError) as exc:
+            raise HTTPException(502,"Локальная AI-классификация не выполнена: "+type(exc).__name__)
+        finally:
+            batch_lock.release()
 
     @app.post("/api/tracker/replies/{ident}")
     def resolve_reply(ident: str, data: ReplyResolution):
