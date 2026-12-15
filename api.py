@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from agent import connect, store
-from mail_adapter import hh_id, extract_jobs
+from mail_adapter import vacancy_ref, extract_jobs
 from ai_batch import prepare
 from sources import sync_jobicy, jobicy_status
 from pipeline import Scheduler, save_queue, read_queue, recent_runs
@@ -173,15 +173,15 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
 
     @app.post("/api/jobs")
     def add_job(data: VacancyInput):
-        ident = hh_id(data.url)
-        if not ident or not data.title.strip():
-            raise HTTPException(422, "A direct HH vacancy URL and title are required")
+        ref = vacancy_ref(data.url)
+        if not ref or not data.title.strip():
+            raise HTTPException(422, "A direct HH or getmatch vacancy URL and title are required")
         cfg = config()
-        job_id = "hh:" + ident
+        job_id, canonical = ref
         with closing(connect(db_path)) as db, db:
             old = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
             job = dict(old) if old else {}
-            job.update(id=job_id, url="https://hh.ru/vacancy/" + ident, title=data.title.strip())
+            job.update(id=job_id, url=canonical, title=data.title.strip())
             for key in ("company", "description"):
                 value = getattr(data, key)
                 if value is not None:
