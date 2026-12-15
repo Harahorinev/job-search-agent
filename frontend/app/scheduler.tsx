@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 
-type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;habr:boolean;habr_details:boolean;habr_details_limit:number;gmail_label:string};
+type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;habr:boolean;wwr:boolean;habr_details:boolean;habr_details_limit:number;gmail_label:string};
 type Status={active:boolean;stopping:boolean;running_cycle:boolean;next_at:number|null;error:string|null};
 type Run={id:number;started:number;finished:number|null;state:string;report:{sources?:Record<string,{added?:number;received?:number;cooldown?:boolean;errors?:{query?:string;error:string;http_status?:number;network_error?:string;detail?:string}[]}>;ai?:{assessed:number;queued:number;cache_hits:number;needs_details?:number;remaining?:number;prefiltered?:Record<string,number>};errors?:{stage:string;error:string}[]}};
 async function request<T>(path:string,body?:object):Promise<T>{
@@ -13,7 +13,7 @@ async function request<T>(path:string,body?:object):Promise<T>{
 const date=(v:number|null)=>v==null?"—":new Date(v*1000).toLocaleString("ru-RU");
 const errorText=(e:unknown)=>e instanceof Error?e.message:"Неизвестная ошибка";
 export default function SchedulerPanel(){
-  const [settings,setSettings]=useState<Settings>({interval_minutes:180,limit:5,min_score:70,per_track:3,jobicy:true,trudvsem:false,habr:false,habr_details:false,habr_details_limit:5,gmail_label:""});
+  const [settings,setSettings]=useState<Settings>({interval_minutes:180,limit:5,min_score:70,per_track:3,jobicy:true,trudvsem:false,habr:false,wwr:false,habr_details:false,habr_details_limit:5,gmail_label:""});
   const [status,setStatus]=useState<Status|null>(null);
   const [runs,setRuns]=useState<Run[]>([]);
   const [busy,setBusy]=useState(false);
@@ -37,6 +37,7 @@ export default function SchedulerPanel(){
       <label className="check"><input type="checkbox" checked={settings.habr} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr:e.target.checked}))}/> Хабр Карьера (RSS, экспериментально)</label>
       <label className="check"><input type="checkbox" checked={settings.habr_details} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details:e.target.checked}))}/> Хабр Карьера — полные описания (до 5 в час, требуется разрешение в локальном профиле)</label>
       {settings.habr_details&&<label>Карточек за цикл<select value={settings.habr_details_limit} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details_limit:Number(e.target.value)}))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
+      <label className="check"><input type="checkbox" checked={settings.wwr} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,wwr:e.target.checked}))}/> We Work Remotely — Frontend (worldwide, RSS)</label>
       <label>Ярлык Gmail (необязательно, требуется настройка IMAP)<input value={settings.gmail_label} maxLength={80} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,gmail_label:e.target.value}))} placeholder="JobAgent"/></label>
       <div className="filters">{([["interval_minutes","Интервал, минут",60,1440],["limit","Кандидатов на направление",1,200],["min_score","Минимальный AI-балл",0,100],["per_track","Писем на направление",1,50]] as const).map(([k,label,min,max])=><label key={k}>{label}<input type="number" min={min} max={max} value={Number.isNaN(settings[k])?"":settings[k]} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,[k]:e.target.valueAsNumber}))}/></label>)}</div>
       <div className="actions"><button className="primary" disabled={!status||busy||status.active||!valid} onClick={()=>action("start")}>Запустить по расписанию</button><button className="secondary" disabled={!status||busy||status.active||!valid} onClick={()=>action("start",true)}>Один цикл</button><button className="secondary" disabled={!status?.active||busy||status.stopping} onClick={()=>action("stop")}>Остановить</button></div>
