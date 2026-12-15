@@ -1,4 +1,6 @@
 """Local API for the job search agent. Run on loopback only."""
+import base64
+import binascii
 import json
 import os
 import sqlite3
@@ -11,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from agent import connect, store
-from mail_adapter import hh_id
+from mail_adapter import hh_id, extract_jobs
 from ai_batch import prepare
 
 ROOT = Path(__file__).resolve().parent
@@ -31,6 +33,20 @@ class VacancyInput(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     company: str | None = Field(default=None, max_length=300)
     description: str | None = Field(default=None, max_length=30000)
+
+
+class LetterInput(BaseModel):
+    letter: str = Field(min_length=1, max_length=20000)
+
+
+class StatusInput(BaseModel):
+    status: Status
+    note: str = Field(default="", max_length=2000)
+    confirmed: bool = False
+
+
+class MailInput(BaseModel):
+    eml_base64: str = Field(min_length=1, max_length=2_800_000)
 
 
 def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
@@ -90,6 +106,73 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                     job[key] = value
             store(db, job, cfg)
             return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    @app.post("/api/jobs/{job_id}/letter")
+    def save_letter(job_id: str, data: LetterInput):
+        letter = data.letter.strip()
+        if not letter:
+            raise HTTPException(422, "Письмо не может быть пустым")
+        with closing(connect(db_path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "Vacancy not found")
+            if row["status"] not in ("new", "review", "draft") or db.execute(
+                "SELECT 1 FROM email_outbox WHERE job_id=?", (job_id,)
+            ).fetchone():
+                raise HTTPException(409, "Нельзя менять письмо после отклика или попытки отправки")
+            db.execute("UPDATE jobs SET letter=?, status='draft' WHERE id=?", (letter, job_id))
+            db.execute("INSERT INTO history(job_id,status,note) VALUES (?,'draft','Черновик сохранён пользователем')", (job_id,))
+            return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    @app.post("/api/jobs/{job_id}/status")
+    def change_status(job_id: str, data: StatusInput):
+        note = data.note.strip()
+        if data.status in ("applied", "rejected", "interview", "offer") and (not data.confirmed or not note):
+            raise HTTPException(422, "Нужно подтверждение и примечание об источнике статуса")
+        with closing(connect(db_path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "Vacancy not found")
+            if row["status"] in ("applied", "rejected", "interview", "offer") and data.status in ("new", "review", "draft", "skipped"):
+                raise HTTPException(409, "Нельзя вернуть подтверждённый отклик в очередь")
+            if data.status in ("new", "review", "draft") and db.execute(
+                "SELECT 1 FROM email_outbox WHERE job_id=?", (job_id,)
+            ).fetchone():
+                raise HTTPException(409, "Сначала проверьте зарегистрированную попытку отправки")
+            db.execute("UPDATE jobs SET status=? WHERE id=?", (data.status, job_id))
+            db.execute("INSERT INTO history(job_id,status,note) VALUES (?,?,?)", (job_id, data.status, note))
+            return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    @app.get("/api/jobs/{job_id}/history")
+    def history(job_id: str):
+        with closing(connect(db_path)) as db:
+            if not db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
+                raise HTTPException(404, "Vacancy not found")
+            return [dict(row) for row in db.execute(
+                "SELECT status,note,created_at FROM history WHERE job_id=? ORDER BY id DESC", (job_id,)
+            )]
+
+    @app.post("/api/import/mail")
+    def import_mail(data: MailInput):
+        cfg = config()
+        try:
+            raw = base64.b64decode(data.eml_base64, validate=True)
+            if len(raw) > 2_000_000:
+                raise ValueError("File too large")
+            found = extract_jobs(raw)
+        except (ValueError, binascii.Error, LookupError, TypeError):
+            raise HTTPException(422, "Не удалось прочитать EML или файл слишком большой")
+        count = 0
+        with closing(connect(db_path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for job in found:
+                if db.execute("SELECT 1 FROM jobs WHERE id=?", (job["id"],)).fetchone():
+                    continue
+                store(db, job, cfg)
+                count += 1
+        return {"found": len(found), "added": count, "duplicates": len(found)-count}
 
     @app.get("/api/stats")
     def stats():
