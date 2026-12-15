@@ -46,6 +46,16 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
                       "errors":len(report["errors"]),"needs_details":len(report["needs_details"])})
     notify("selecting")
     db.row_factory = sqlite3.Row
+    # Mail leads without descriptions (including unknown titles) need human clarification, not AI guesses.
+    for row in db.execute("""SELECT * FROM jobs WHERE (id LIKE 'hh:%' OR id LIKE 'getmatch:%')
+            AND status IN ('new','review','draft') AND trim(coalesce(description,'')) = ''
+            AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.job_id=jobs.id) ORDER BY score DESC,id"""):
+        job = dict(row)
+        reason = exclusion(job, config)
+        if reason:
+            report["prefiltered"][reason] = report["prefiltered"].get(reason, 0) + 1
+            continue
+        report["needs_details"].append({k:job[k] for k in ("id","title","url","track","description","salary_from","salary_to","currency")} | {"algorithm_score":job["score"],"description":""})
     for track, profile in config["tracks"].items():
         rows = db.execute(
             """SELECT * FROM jobs WHERE track=? AND status IN ('new','review','draft')
