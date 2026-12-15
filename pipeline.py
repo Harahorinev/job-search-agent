@@ -124,7 +124,10 @@ def run_cycle(db, cfg, model, options, stop_requested=None):
         if options.get("classify_replies"):
             from reply_ai import classify_pending
             step("reply_ai",lambda:classify_pending(db,model,limit=10,stop_requested=stop_requested))
-        if options.get("habr"):
+        if options.get("prepare_reply_drafts"):
+            from reply_drafts import prepare_pending
+            step("reply_drafts",lambda:prepare_pending(db,limit=10,stop_requested=stop_requested))
+        if options.get("habr"): 
             from habr_source import sync_habr
             step("habr",lambda:sync_habr(db,cfg))
         if options.get("trudvsem"):
