@@ -20,7 +20,7 @@ async function proxy(request: NextRequest, context: Context) {
     ? ["jobs", "ai/queue", "ai/task", "import/mail", "tracker/import", "sources/jobicy", "scheduler/start", "scheduler/stop"].includes(route) ||
       (path.length === 3 && path[0] === "tracker" && path[1] === "replies" && /^[a-f0-9]{64}$/.test(path[2])) ||
       (jobPath && path.length === 3 && ["letter", "status", "description"].includes(path[2]))
-    : ["tracker", "health", "jobs", "stats", "sources/jobicy", "ai/queue", "ai/task", "scheduler", "scheduler/runs"].includes(route) ||
+    : ["tracker", "tracker/analytics", "health", "jobs", "stats", "sources/jobicy", "ai/queue", "ai/task", "scheduler", "scheduler/runs"].includes(route) ||
       (jobPath && (path.length === 2 || (path.length === 3 && path[2] === "history")));
   if (!allowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
   let body: string | undefined;
