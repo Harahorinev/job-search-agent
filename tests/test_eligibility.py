@@ -61,3 +61,13 @@ class EligibilityTests(unittest.TestCase):
         profile={"verified_skills":["React"]}
         self.assertIn("не выше 40",analysis_payload(job,profile,"test")["messages"][0]["content"])
         self.assertIn("уровень английского",letter_payload(job,profile,"test")["messages"][0]["content"])
+
+    def test_irrelevant_roles_seen_in_live_run(self):
+        for title in ("Lifecycle CRM Lead EU", "Senior Creative Specialist",
+                      "Assistant VIP Relationship Manager - Western Europe", "VIP Lead, Northeast Asia",
+                      "Engineering Manager, Switchboard", "Инженер данных", "Старший дата-инженер",
+                      "Руководитель проектов по искусственному интеллекту"):
+            self.assertEqual(exclusion({"title":title,"track":"frontend"},{}),"off_track",title)
+        self.assertEqual(exclusion({"title":"Staff Software Engineer (TS/SCI)","track":"frontend"},{}),"security_clearance")
+        self.assertIsNone(exclusion({"title":"AI Engineer / Python Developer | LLM Agents & RAG |","track":"ai"},{}))
+        self.assertIsNone(exclusion({"title":"Senior React Developer","track":"frontend"},{}))
