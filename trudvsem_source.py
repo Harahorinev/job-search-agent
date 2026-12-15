@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 from agent import store
 from sources import plain, parse_date, TITLE_TERMS
@@ -95,9 +96,17 @@ def sync_trudvsem(db,config):
     seen=set()
     for query in QUERIES:
         try:
-            page=fetch_page(query,since.isoformat().replace("+00:00","Z"))
+            page=fetch_page(query,since.strftime("%Y-%m-%dT%H:%M:%SZ"))
         except (OSError,ValueError,TypeError,KeyError) as exc:
-            report["errors"].append({"query":query,"error":type(exc).__name__})
+            error = {"query":query,"error":type(exc).__name__}
+            if isinstance(exc, HTTPError):
+                error["http_status"] = exc.code
+            elif isinstance(exc, URLError):
+                error["network_error"] = type(exc.reason).__name__
+                error["detail"] = str(exc.reason)[:300]
+            elif isinstance(exc, ValueError):
+                error["detail"] = str(exc)[:300]
+            report["errors"].append(error)
             break
         report["received"]+=len(page)
         with db:
