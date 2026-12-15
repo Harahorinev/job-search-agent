@@ -1,9 +1,9 @@
 "use client";
 import {useEffect,useState} from "react";
 
-type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;habr:boolean;gmail_label:string};
+type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;habr:boolean;habr_details:boolean;habr_details_limit:number;gmail_label:string};
 type Status={active:boolean;stopping:boolean;running_cycle:boolean;next_at:number|null;error:string|null};
-type Run={id:number;started:number;finished:number|null;state:string;report:{sources?:Record<string,{added?:number;received?:number;cooldown?:boolean;errors?:{query?:string;error:string;http_status?:number;network_error?:string;detail?:string}[]}>;ai?:{assessed:number;queued:number;cache_hits:number;prefiltered?:Record<string,number>};errors?:{stage:string;error:string}[]}};
+type Run={id:number;started:number;finished:number|null;state:string;report:{sources?:Record<string,{added?:number;received?:number;cooldown?:boolean;errors?:{query?:string;error:string;http_status?:number;network_error?:string;detail?:string}[]}>;ai?:{assessed:number;queued:number;cache_hits:number;needs_details?:number;remaining?:number;prefiltered?:Record<string,number>};errors?:{stage:string;error:string}[]}};
 async function request<T>(path:string,body?:object):Promise<T>{
   const res=await fetch("/api/agent/"+path,{cache:"no-store",...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
   const data=await res.json();
@@ -13,7 +13,7 @@ async function request<T>(path:string,body?:object):Promise<T>{
 const date=(v:number|null)=>v==null?"—":new Date(v*1000).toLocaleString("ru-RU");
 const errorText=(e:unknown)=>e instanceof Error?e.message:"Неизвестная ошибка";
 export default function SchedulerPanel(){
-  const [settings,setSettings]=useState<Settings>({interval_minutes:180,limit:5,min_score:70,per_track:3,jobicy:true,trudvsem:false,habr:false,gmail_label:""});
+  const [settings,setSettings]=useState<Settings>({interval_minutes:180,limit:5,min_score:70,per_track:3,jobicy:true,trudvsem:false,habr:false,habr_details:false,habr_details_limit:5,gmail_label:""});
   const [status,setStatus]=useState<Status|null>(null);
   const [runs,setRuns]=useState<Run[]>([]);
   const [busy,setBusy]=useState(false);
@@ -29,12 +29,14 @@ export default function SchedulerPanel(){
     catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   const valid=Number.isInteger(settings.interval_minutes)&&settings.interval_minutes>=60&&settings.interval_minutes<=1440&&Number.isInteger(settings.limit)&&settings.limit>=1&&settings.limit<=200&&Number.isInteger(settings.min_score)&&settings.min_score>=0&&settings.min_score<=100&&Number.isInteger(settings.per_track)&&settings.per_track>=1&&settings.per_track<=50;
-  return <section className="panel"><h2>Автономный режим</h2><p>Импорт → AI-анализ → сохранение очереди. Без отправки откликов. Работает, пока запущен один процесс backend.</p>
+  return <section className="panel"><h2>Автономный режим</h2><p>Импорт → полные описания → AI-анализ → сохранение очереди. Без отправки откликов. Работает, пока запущен один процесс backend.</p>
     <div className="detail"><strong>{status?.stopping?"Остановка после текущего цикла":status?.running_cycle?"Идёт обработка":status?.active?"Планировщик активен":status?"Остановлен":"Загрузка…"}</strong><p>Следующий запуск: {date(status?.next_at??null)}</p>{status?.error&&<p role="alert">{status.error}</p>}</div>
     <div className="stack">
       <label className="check"><input type="checkbox" checked={settings.jobicy} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,jobicy:e.target.checked}))}/> Jobicy</label>
       <label className="check"><input type="checkbox" checked={settings.trudvsem} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,trudvsem:e.target.checked}))}/> Работа России (экспериментально)</label>
       <label className="check"><input type="checkbox" checked={settings.habr} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr:e.target.checked}))}/> Хабр Карьера (RSS, экспериментально)</label>
+      <label className="check"><input type="checkbox" checked={settings.habr_details} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details:e.target.checked}))}/> Хабр Карьера — полные описания (до 5 в час, требуется разрешение в локальном профиле)</label>
+      {settings.habr_details&&<label>Карточек за цикл<select value={settings.habr_details_limit} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details_limit:Number(e.target.value)}))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
       <label>Ярлык Gmail (необязательно, требуется настройка IMAP)<input value={settings.gmail_label} maxLength={80} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,gmail_label:e.target.value}))} placeholder="JobAgent"/></label>
       <div className="filters">{([["interval_minutes","Интервал, минут",60,1440],["limit","Кандидатов на направление",1,200],["min_score","Минимальный AI-балл",0,100],["per_track","Писем на направление",1,50]] as const).map(([k,label,min,max])=><label key={k}>{label}<input type="number" min={min} max={max} value={Number.isNaN(settings[k])?"":settings[k]} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,[k]:e.target.valueAsNumber}))}/></label>)}</div>
       <div className="actions"><button className="primary" disabled={!status||busy||status.active||!valid} onClick={()=>action("start")}>Запустить по расписанию</button><button className="secondary" disabled={!status||busy||status.active||!valid} onClick={()=>action("start",true)}>Один цикл</button><button className="secondary" disabled={!status?.active||busy||status.stopping} onClick={()=>action("stop")}>Остановить</button></div>
@@ -42,6 +44,6 @@ export default function SchedulerPanel(){
     {error&&<p role="alert" className="notice">{error}</p>}
     <h3 style={{marginTop:24}}>Журнал последних 20 циклов</h3>
     {runs.length===0&&<p>Запусков пока нет.</p>}
-    {runs.map(r=><article className="detail" key={r.id}><strong>#{r.id} · {r.state==="success"?"Успешно":r.state==="partial"?"С ошибками":"Начат (при перезапуске мог быть прерван)"}</strong><small>{date(r.started)} — {date(r.finished)}</small>{Object.entries(r.report.sources??{}).map(([name,s])=><div key={name}><p>{name}: {s.cooldown?"Интервал ещё не закончился":"Добавлено "+(s.added??"—")+", получено "+(s.received??"—")}</p>{s.errors?.map((e,i)=><p key={i} role="alert">{e.query??name}: {e.error} {e.http_status??""} {e.network_error??""} {e.detail??""}</p>)}</div>)}{r.report.ai&&<p>AI: оценено {r.report.ai.assessed}, в очереди {r.report.ai.queued}, кеш {r.report.ai.cache_hits}, исключено до AI: {Object.values(r.report.ai.prefiltered??{}).reduce((a,b)=>a+b,0)}</p>}{r.report.errors?.map((e,i)=><p key={i} role="alert">{e.stage}: {e.error}</p>)}</article>)}
+    {runs.map(r=><article className="detail" key={r.id}><strong>#{r.id} · {r.state==="success"?"Успешно":r.state==="partial"?"С ошибками":"Начат (при перезапуске мог быть прерван)"}</strong><small>{date(r.started)} — {date(r.finished)}</small>{Object.entries(r.report.sources??{}).map(([name,s])=><div key={name}><p>{name}: {s.cooldown?"Интервал ещё не закончился":"Добавлено "+(s.added??"—")+", получено "+(s.received??"—")}</p>{s.errors?.map((e,i)=><p key={i} role="alert">{e.query??name}: {e.error} {e.http_status??""} {e.network_error??""} {e.detail??""}</p>)}</div>)}{r.report.ai&&<p>AI: оценено {r.report.ai.assessed}, в очереди {r.report.ai.queued}, кеш {r.report.ai.cache_hits}, ожидают описания: {r.report.ai.needs_details??"—"}, не обработано из-за лимита: {r.report.ai.remaining??"—"}, исключено до AI: {Object.values(r.report.ai.prefiltered??{}).reduce((a,b)=>a+b,0)}</p>}{r.report.errors?.map((e,i)=><p key={i} role="alert">{e.stage}: {e.error}</p>)}</article>)}
   </section>;
 }
