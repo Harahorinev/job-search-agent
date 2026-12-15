@@ -56,7 +56,7 @@ def read_queue(db, config=None):
     needs_details = []
     for lead in result.get("needs_details", []):
         job = db.execute("SELECT * FROM jobs WHERE id=? AND status IN ('new','review','draft') AND NOT EXISTS (SELECT 1 FROM email_outbox WHERE job_id=jobs.id)", (lead["id"],)).fetchone()
-        if job and not any(marker in (job["description"] or "") for marker in ("Описание уточнено пользователем:\n","Описание получено из публичной карточки:\n")) and not exclusion(dict(job),config or {}):
+        if job and (not (job["description"] or "").strip() or (job["id"].startswith("habr:") and not any(marker in (job["description"] or "") for marker in ("Описание уточнено пользователем:\n","Описание получено из публичной карточки:\n")))) and not exclusion(dict(job),config or {}):
             needs_details.append(lead)
     return {**result,"queue":active,"needs_details":needs_details,"updated_at":row[1]}
 
