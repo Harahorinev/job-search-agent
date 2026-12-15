@@ -74,6 +74,9 @@ def run_cycle(db, cfg, model, options):
             step("jobicy",lambda:sync_jobicy(db,cfg))
         if options.get("gmail_label"):
             step("gmail",lambda:sync_gmail(db,cfg,options["gmail_label"]))
+        if options.get("habr"):
+            from habr_source import sync_habr
+            step("habr",lambda:sync_habr(db,cfg))
         if options.get("trudvsem"):
             from trudvsem_source import sync_trudvsem
             step("trudvsem",lambda:sync_trudvsem(db,cfg))
