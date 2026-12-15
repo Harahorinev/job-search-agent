@@ -53,6 +53,7 @@ class VacancyInput(BaseModel):
 
 
 class DescriptionInput(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
     description: str = Field(min_length=30, max_length=28000)
 
 
@@ -208,6 +209,12 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 ).fetchone():
                     raise HTTPException(409, "Нельзя менять описание после попытки отклика")
                 job = dict(row)
+                if data.title is not None:
+                    if not data.title.strip():
+                        raise HTTPException(422, "Укажите название вакансии")
+                    job["title"] = data.title.strip()
+                if job["title"].startswith(("HH #", "getmatch #")):
+                    raise HTTPException(422, "Укажите настоящее название вакансии")
                 prefix = ""
                 if job_id.startswith("habr:"):
                     prefix = "\n".join(line for line in (job["description"] or "").splitlines()
