@@ -12,7 +12,7 @@ MAX_PDF = 15*1024*1024
 
 
 def language(job):
-    return "en" if job["id"].startswith(("jobicy:","wwr:")) else "ru"
+    return "en" if job["id"].startswith(("jobicy:","wwr:","greenhouse:","lever:","ashby:")) else "ru"
 
 
 def catalog(config, root, job):
