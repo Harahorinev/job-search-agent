@@ -163,3 +163,33 @@ class ApiTests(unittest.TestCase):
     def test_scheduler_details_limit(self):
         response = self.client.post("/api/scheduler/start", json={"habr_details": True, "habr_details_limit": 6})
         self.assertEqual(response.status_code, 422)
+
+    def test_getmatch_mail_lead_and_manual_enrichment(self):
+        from ai_batch import prepare
+        from pipeline import save_queue
+        msg=EmailMessage()
+        msg.set_content("https://getmatch.ru/vacancies/123-react?utm_source=mail\nhttps://getmatch.ru/vacancies/123-react-new\nhttps://evil.example/vacancies/123-react")
+        data={"eml_base64":base64.b64encode(msg.as_bytes()).decode()}
+        response=self.client.post("/api/import/mail",json=data)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json(),{"found":1,"added":1,"duplicates":0})
+        self.assertEqual(self.client.post("/api/import/mail",json=data).json()["duplicates"],1)
+        job=self.client.get("/api/jobs/getmatch:123").json()
+        self.assertEqual(job["track"],"unknown")
+        self.assertEqual(job["description"],"")
+        cfg={"salary_target":190000,"tracks":{"frontend":{"titles":["React"],"skills":["React"]}}}
+        db=connect(self.db)
+        try:
+            with patch("ai_batch.request_json") as ask:
+                result=prepare(db,cfg,"test")
+                ask.assert_not_called()
+            self.assertEqual(result["needs_details"][0]["id"],"getmatch:123")
+            save_queue(db,result)
+        finally:
+            db.close()
+        self.assertEqual(len(self.client.get("/api/ai/queue").json()["needs_details"]),1)
+        body={"title":"React Developer","description":"React и TypeScript. Разработка интерфейсов, удалённая работа."}
+        response=self.client.post("/api/jobs/getmatch:123/description",json=body)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json()["track"],"frontend")
+        self.assertEqual(self.client.get("/api/ai/queue").json()["needs_details"],[])
