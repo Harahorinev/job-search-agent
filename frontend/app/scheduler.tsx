@@ -2,6 +2,7 @@
 import {useEffect,useState} from "react";
 
 type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;habr:boolean;wwr:boolean;habr_details:boolean;habr_details_limit:number;gmail_label:string;replies_label:string};
+type SavedSettings={settings:Omit<Settings,"gmail_label"|"replies_label">&{gmail_label:string|null;replies_label:string|null};saved:boolean};
 type Status={active:boolean;stopping:boolean;running_cycle:boolean;next_at:number|null;error:string|null};
 type Run={id:number;started:number;finished:number|null;state:string;report:{sources?:Record<string,{added?:number;received?:number;cooldown?:boolean;errors?:{query?:string;error:string;http_status?:number;network_error?:string;detail?:string}[]}>;ai?:{assessed:number;queued:number;cache_hits:number;new_attempts?:number;needs_details?:number;remaining?:number;prefiltered?:Record<string,number>};errors?:{stage:string;error:string}[]}};
 async function request<T>(path:string,body?:object):Promise<T>{
@@ -17,33 +18,56 @@ export default function SchedulerPanel(){
   const [status,setStatus]=useState<Status|null>(null);
   const [runs,setRuns]=useState<Run[]>([]);
   const [busy,setBusy]=useState(false);
+  const [ready,setReady]=useState(false);
+  const [notice,setNotice]=useState("");
   const [error,setError]=useState("");
   async function load(){
     try{const [s,r]=await Promise.all([request<Status>("scheduler"),request<Run[]>("scheduler/runs")]);setStatus(s);setRuns(r);}
     catch(e){setError(errorText(e));}
   }
-  useEffect(()=>{void load();const timer=setInterval(()=>void load(),5000);return()=>clearInterval(timer);},[]);
+  useEffect(()=>{
+    let alive=true;
+    async function restore(){
+      try{
+        const r=await request<SavedSettings>("scheduler/settings");
+        if(alive){
+          setSettings({...r.settings,gmail_label:r.settings.gmail_label??"",replies_label:r.settings.replies_label??""});
+          setNotice(r.saved?"Сохранённые настройки загружены.":"Используются настройки по умолчанию.");
+          setReady(true);
+        }
+      }catch(e){if(alive)setError(errorText(e));}
+    }
+    void restore();void load();const timer=setInterval(()=>void load(),5000);
+    return()=>{alive=false;clearInterval(timer);};
+  },[]);
+  const payload=()=>({...settings,gmail_label:settings.gmail_label.trim()||null,replies_label:settings.replies_label.trim()||null});
+  async function save(){
+    setBusy(true);setError("");setNotice("");
+    try{await request<SavedSettings>("scheduler/settings",payload());setNotice("Настройки сохранены локально.");}
+    catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
   async function action(kind:"start"|"stop",once=false){
     setBusy(true);setError("");
-    try{setStatus(await request<Status>("scheduler/"+kind,kind==="start"?{...settings,gmail_label:settings.gmail_label.trim()||null,replies_label:settings.replies_label.trim()||null,once}:{}));await load();}
+    try{setStatus(await request<Status>("scheduler/"+kind,kind==="start"?{...payload(),once}:{}));if(kind==="start")setNotice("Настройки сохранены локально.");await load();}
     catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   const valid=Number.isInteger(settings.interval_minutes)&&settings.interval_minutes>=60&&settings.interval_minutes<=1440&&Number.isInteger(settings.limit)&&settings.limit>=0&&settings.limit<=200&&Number.isInteger(settings.min_score)&&settings.min_score>=0&&settings.min_score<=100&&Number.isInteger(settings.per_track)&&settings.per_track>=1&&settings.per_track<=50;
   return <section className="panel"><h2>Автономный режим</h2><p>Импорт → полные описания → AI-анализ → сохранение очереди. Без отправки откликов. Работает, пока запущен один процесс backend.</p>
     <div className="detail"><strong>{status?.stopping?"Остановка после текущего запроса/источника":status?.running_cycle?"Идёт обработка":status?.active?"Планировщик активен":status?"Остановлен":"Загрузка…"}</strong><p>Следующий запуск: {date(status?.next_at??null)}</p>{status?.error&&<p role="alert">{status.error}</p>}</div>
     <div className="stack">
-      <label className="check"><input type="checkbox" checked={settings.jobicy} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,jobicy:e.target.checked}))}/> Jobicy</label>
-      <label className="check"><input type="checkbox" checked={settings.trudvsem} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,trudvsem:e.target.checked}))}/> Работа России (экспериментально)</label>
-      <label className="check"><input type="checkbox" checked={settings.habr} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr:e.target.checked}))}/> Хабр Карьера (RSS, экспериментально)</label>
-      <label className="check"><input type="checkbox" checked={settings.habr_details} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details:e.target.checked}))}/> Хабр Карьера — полные описания (до 5 в час, требуется разрешение в локальном профиле)</label>
-      {settings.habr_details&&<label>Карточек за цикл<select value={settings.habr_details_limit} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details_limit:Number(e.target.value)}))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
-      <label className="check"><input type="checkbox" checked={settings.wwr} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,wwr:e.target.checked}))}/> We Work Remotely — Frontend (worldwide, RSS)</label>
-      <label>Ярлык Gmail (необязательно, требуется настройка IMAP)<input value={settings.gmail_label} maxLength={80} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,gmail_label:e.target.value}))} placeholder="JobAgent"/></label>
-      <label>Ярлык Gmail для ответов работодателей (отдельный)<input value={settings.replies_label} maxLength={80} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,replies_label:e.target.value}))} placeholder="JobReplies"/></label>
-      <label className="check"><input type="checkbox" checked={settings.limit===0} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,limit:e.target.checked?0:30}))}/> Оценить все доступные вакансии</label>
-      <div className="filters">{([["interval_minutes","Интервал, минут",60,1440],["limit","Новых AI-оценок на направление",1,200],["min_score","Минимальный AI-балл",0,100],["per_track","Писем на направление",1,50]] as const).filter(([k])=>k!=="limit"||settings.limit!==0).map(([k,label,min,max])=><label key={k}>{label}<input type="number" min={min} max={max} value={Number.isNaN(settings[k])?"":settings[k]} disabled={status?.active||busy} onChange={e=>setSettings(s=>({...s,[k]:e.target.valueAsNumber}))}/></label>)}</div>
-      <div className="actions"><button className="primary" disabled={!status||busy||status.active||!valid} onClick={()=>action("start")}>Запустить по расписанию</button><button className="secondary" disabled={!status||busy||status.active||!valid} onClick={()=>action("start",true)}>Один цикл</button><button className="secondary" disabled={!status?.active||busy||status.stopping} onClick={()=>action("stop")}>Остановить</button></div>
+      <label className="check"><input type="checkbox" checked={settings.jobicy} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,jobicy:e.target.checked}))}/> Jobicy</label>
+      <label className="check"><input type="checkbox" checked={settings.trudvsem} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,trudvsem:e.target.checked}))}/> Работа России (экспериментально)</label>
+      <label className="check"><input type="checkbox" checked={settings.habr} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,habr:e.target.checked}))}/> Хабр Карьера (RSS, экспериментально)</label>
+      <label className="check"><input type="checkbox" checked={settings.habr_details} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details:e.target.checked}))}/> Хабр Карьера — полные описания (до 5 в час, требуется разрешение в локальном профиле)</label>
+      {settings.habr_details&&<label>Карточек за цикл<select value={settings.habr_details_limit} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details_limit:Number(e.target.value)}))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
+      <label className="check"><input type="checkbox" checked={settings.wwr} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,wwr:e.target.checked}))}/> We Work Remotely — Frontend (worldwide, RSS)</label>
+      <label>Ярлык Gmail (необязательно, требуется настройка IMAP)<input value={settings.gmail_label} maxLength={80} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,gmail_label:e.target.value}))} placeholder="JobAgent"/></label>
+      <label>Ярлык Gmail для ответов работодателей (отдельный)<input value={settings.replies_label} maxLength={80} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,replies_label:e.target.value}))} placeholder="JobReplies"/></label>
+      <label className="check"><input type="checkbox" checked={settings.limit===0} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,limit:e.target.checked?0:30}))}/> Оценить все доступные вакансии</label>
+      <div className="filters">{([["interval_minutes","Интервал, минут",60,1440],["limit","Новых AI-оценок на направление",1,200],["min_score","Минимальный AI-балл",0,100],["per_track","Писем на направление",1,50]] as const).filter(([k])=>k!=="limit"||settings.limit!==0).map(([k,label,min,max])=><label key={k}>{label}<input type="number" min={min} max={max} value={Number.isNaN(settings[k])?"":settings[k]} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,[k]:e.target.valueAsNumber}))}/></label>)}</div>
+      <div className="actions"><button className="secondary" disabled={!ready||!status||busy||status.active||!valid} onClick={()=>void save()}>Сохранить настройки</button><button className="primary" disabled={!ready||!status||busy||status.active||!valid} onClick={()=>action("start")}>Запустить по расписанию</button><button className="secondary" disabled={!ready||!status||busy||status.active||!valid} onClick={()=>action("start",true)}>Один цикл</button><button className="secondary" disabled={!status?.active||busy||status.stopping} onClick={()=>action("stop")}>Остановить</button></div>
     </div>
+    {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert" className="notice">{error}</p>}
     <h3 style={{marginTop:24}}>Журнал последних 20 циклов</h3>
     {runs.length===0&&<p>Запусков пока нет.</p>}
