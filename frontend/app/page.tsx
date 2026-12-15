@@ -10,6 +10,8 @@ type Health = {status: string; model: string; profile_configured: boolean};
 type Candidate = {id: string; title: string; url: string; track: string; score: number; matches: string[]; gaps: string[]; unknowns: string[]; letter: string; letter_source: string};
 type Lead = {id:string;title:string;url:string;track:string;algorithm_score:number;description:string;salary_from:number|null;salary_to:number|null;currency:string|null};
 type Report = {needs_details?: Lead[]; queue: Candidate[]; errors: {id: string; stage: string; error: string}[]; assessed: number; cache_hits: number; prefiltered?: Record<string,number>; remaining?: number; metadata_repaired?: number; assessments?: {id:string;title:string;track:string;score:number;algorithm_score:number;description_length:number;matches:string[];gaps:string[];unknowns:string[];cache_hit:boolean}[]};
+type AITask = {id:string|null;state:"idle"|"running"|"success"|"error";busy:boolean;error:string|null;progress:{stage:string;title:string|null;assessed:number;queued:number;errors:number;needs_details:number}|null};
+const stageNames: Record<string,string> = {starting:"Запуск",selecting:"Отбор вакансий",analysis:"Оценка вакансии",ranking:"Ранжирование",letter:"Подготовка письма",saving:"Сохранение"};
 type List = {items: Job[]; total: number};
 const tracks: Record<string,string> = {frontend:"Frontend", ai:"AI Engineer", unknown:"Не определено"};
 const statuses: Record<string,string> = {new:"Новая",review:"На проверке",draft:"Черновик",applied:"Отклик",rejected:"Отказ",interview:"Собеседование",offer:"Оффер",skipped:"Пропущена"};
@@ -75,7 +77,10 @@ export default function Home() {
   const [formError,setFormError] = useState("");
   const [batch,setBatch] = useState({limit:"5",min_score:"70",per_track:"3",refresh:false});
   const [report,setReport] = useState<Report|null>(null);
-  const [running,setRunning] = useState(false);
+  const [task,setTask] = useState<AITask|null>(null);
+  const [starting,setStarting] = useState(false);
+  const [pollError,setPollError] = useState("");
+  const running = starting || task?.state === "running" || !!task?.busy;
   const [batchError,setBatchError] = useState("");
   const [letters,setLetters] = useState<Record<string,string>>({});
   const [copyStatus,setCopyStatus] = useState("");
@@ -105,11 +110,26 @@ export default function Home() {
   },[track,status,page,reload]);
 
   useEffect(()=>{
-    if(tab!=="queue"||running)return;
+    if(tab!=="queue"||starting)return;
+    const controller=new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll(){
+      try {
+        const s=await api<AITask>("ai/task",{signal:controller.signal});
+        if(!controller.signal.aborted){setTask(s);setPollError("");}
+      } catch(e) {if(!controller.signal.aborted)setPollError(errorText(e));}
+      finally {if(!controller.signal.aborted)timer=setTimeout(poll,2000);}
+    }
+    void poll();
+    return ()=>{controller.abort();clearTimeout(timer);};
+  },[tab,starting]);
+
+  useEffect(()=>{
+    if(tab!=="queue"||running||!task)return;
     const controller=new AbortController();
     api<Report>("ai/queue",{signal:controller.signal}).then(r=>{if(!controller.signal.aborted)setReport(r);}).catch(e=>{if(!controller.signal.aborted)setBatchError(errorText(e));});
     return ()=>controller.abort();
-  },[tab,reload,running]);
+  },[tab,reload,running,task?.id,task?.state]);
 
   async function addJob(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();setSaving(true);setFormError("");
@@ -124,10 +144,10 @@ export default function Home() {
     e.preventDefault();
     if (running) return;
     if (!batchValid) {setBatchError("Введите целые числа в допустимых диапазонах.");return;}
-    setRunning(true);setBatchError("");setReport(null);setLetters({});setCopyStatus("");setLetterNotice({});
-    try {setReport(await api<Report>("ai/queue",post({...batch,limit:Number(batch.limit),min_score:Number(batch.min_score),per_track:Number(batch.per_track)})));}
+    setStarting(true);setBatchError("");setLetters({});setCopyStatus("");setLetterNotice({});
+    try {setTask(await api<AITask>("ai/task",post({...batch,limit:Number(batch.limit),min_score:Number(batch.min_score),per_track:Number(batch.per_track)})));}
     catch(e) {setBatchError(errorText(e));}
-    finally {setRunning(false);}
+    finally {setStarting(false);}
   }
   async function saveQueueLetter(c: Candidate) {
     setLetterBusy(c.id);
@@ -187,9 +207,9 @@ export default function Home() {
         <label>Кандидатов на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.value}))}/></label>
         <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.value}))}/></label>
         <label>Писем на направление<input type="number" min={1} max={50} required value={batch.per_track} onChange={e=>setBatch(b=>({...b,per_track:e.target.value}))}/></label>
-        <label className="check"><input type="checkbox" checked={batch.refresh} onChange={e=>setBatch(b=>({...b,refresh:e.target.checked}))}/> Обновить кеш</label><button className="primary" disabled={running||!batchValid}>{running?"AI обрабатывает…":"Запустить AI"}</button>
-      </form>{running&&<p role="status" className="notice">Идёт обработка. Не запускайте повторно; можно перейти в другой раздел.</p>}{batchError&&<div role="alert" className="notice">{batchError}</div>}
-      {report&&<><div className="summary">Оценено: {report.assessed} · Кеш: {report.cache_hits} · В очереди: {report.queue.length} · Ошибок: {report.errors.length} · Исключено до AI: {Object.values(report.prefiltered??{}).reduce((a,b)=>a+b,0)}</div>{report.errors.length>0&&<div className="notice">{report.errors.map((e,i)=><div key={i}>{e.id}: {e.stage} — {e.error}</div>)}</div>}{report.assessments&&<details className="detail"><summary>Все AI-оценки ({report.assessments.length}) · не обработано из-за лимита: {report.remaining??0}</summary>{report.assessments.map(a=><div key={a.id}><p><strong>{a.title}</strong> · {tracks[a.track]??a.track} · {a.score}/100 AI</p><small>Алгоритм: {a.algorithm_score} · описание: {a.description_length} символов{a.cache_hit?" · кеш":""}</small><p>Пробелы: {a.gaps.join(", ")||"—"}</p><p>Неизвестно: {a.unknowns.join(", ")||"—"}</p></div>)}</details>}{!!report.needs_details?.length&&<section className="detail"><h3>Требуется полное описание ({report.needs_details.length})</h3><p>RSS содержит только краткие анонсы. Эти вакансии не отклонены и пока не оценены моделью.</p>{report.needs_details.map(lead=><details key={lead.id} className="detail"><summary>{lead.title} · {tracks[lead.track]??lead.track} · {lead.algorithm_score}/100 предварительно</summary>{safeUrl(lead.url)&&<a href={safeUrl(lead.url)!} target="_blank" rel="noreferrer">Открыть вакансию ↗</a>}<p className="preserve">{lead.description}</p><DescriptionEditor id={lead.id} onSaved={()=>setReload(n=>n+1)}/></details>)}</section>}{report.queue.length===0&&<p className="empty">Нет подходящих вакансий с описанием. Проверьте порог и профиль.</p>}{report.queue.map(c=><article className="candidate" key={c.id}><div className="panelHead"><div><small>{tracks[c.track]??c.track}</small><h3>{c.title}</h3></div><span className="score ai">{c.score}/100 AI</span></div><div className="findings">{[["Совпадения",c.matches],["Пробелы",c.gaps],["Неизвестно",c.unknowns]].map(([label,items])=><div key={label as string}><strong>{label as string}</strong><p>{(items as string[]).join(", ")||"—"}</p></div>)}</div><label>Письмо ({c.letter_source==="existing"?"существующий черновик":c.letter_source==="template"?"проверочный шаблон":"AI-черновик"})<textarea rows={7} value={letters[c.id]??c.letter} onChange={e=>setLetters(l=>({...l,[c.id]:e.target.value}))}/></label><p className="muted">Проверьте факты и нажмите «Сохранить черновик», чтобы записать письмо в базу.</p><div className="actions"><button className="primary" disabled={letterBusy!==null} onClick={()=>saveQueueLetter(c)}>{letterBusy===c.id?"Сохранение…":"Сохранить черновик"}</button><button className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText(letters[c.id]??c.letter);setCopyStatus(c.id+": скопировано");}catch{setCopyStatus("Не удалось скопировать. Выделите текст вручную.");}}}>Копировать письмо</button>{safeUrl(c.url)&&<a href={safeUrl(c.url)!} target="_blank" rel="noreferrer">Открыть источник ↗</a>}</div>{letterNotice[c.id]&&<p role="status">{letterNotice[c.id]}</p>}</article>)}<p role="status">{copyStatus}</p></>}
+        <label className="check"><input type="checkbox" checked={batch.refresh} onChange={e=>setBatch(b=>({...b,refresh:e.target.checked}))}/> Обновить кеш</label><button className="primary" disabled={!task||!!pollError||running||!batchValid}>{running?"AI обрабатывает…":"Запустить AI"}</button>
+      </form>{running&&<p role="status" className="notice">{task?.state==="running" ? "AI: "+(stageNames[task.progress?.stage??""]??"Обработка") : starting?"Запуск задачи…":"Другая операция выполняется на backend."} {task?.state==="running"&&task.progress&&<> · Оценено: {task.progress.assessed} · Писем: {task.progress.queued} · Ошибок: {task.progress.errors} · Требуется описание: {task.progress.needs_details}{task.progress.title&&<> · {task.progress.title}</>}</>} Можно закрыть или обновить страницу.</p>}{pollError&&<p role="alert" className="notice">Не удалось проверить статус: {pollError}. Проверка повторится автоматически.</p>}{task?.state==="error"&&<p role="alert" className="notice">AI-задача завершилась ошибкой: {task.error}. Проверьте терминал backend.</p>}{!running&&task?.state==="success"&&<p role="status">Последняя AI-задача завершена. Результат сохранён.</p>}{batchError&&<div role="alert" className="notice">{batchError}</div>}
+      {!running&&report&&<><div className="summary">Оценено: {report.assessed} · Кеш: {report.cache_hits} · В очереди: {report.queue.length} · Ошибок: {report.errors.length} · Исключено до AI: {Object.values(report.prefiltered??{}).reduce((a,b)=>a+b,0)}</div>{report.errors.length>0&&<div className="notice">{report.errors.map((e,i)=><div key={i}>{e.id}: {e.stage} — {e.error}</div>)}</div>}{report.assessments&&<details className="detail"><summary>Все AI-оценки ({report.assessments.length}) · не обработано из-за лимита: {report.remaining??0}</summary>{report.assessments.map(a=><div key={a.id}><p><strong>{a.title}</strong> · {tracks[a.track]??a.track} · {a.score}/100 AI</p><small>Алгоритм: {a.algorithm_score} · описание: {a.description_length} символов{a.cache_hit?" · кеш":""}</small><p>Пробелы: {a.gaps.join(", ")||"—"}</p><p>Неизвестно: {a.unknowns.join(", ")||"—"}</p></div>)}</details>}{!!report.needs_details?.length&&<section className="detail"><h3>Требуется полное описание ({report.needs_details.length})</h3><p>RSS содержит только краткие анонсы. Эти вакансии не отклонены и пока не оценены моделью.</p>{report.needs_details.map(lead=><details key={lead.id} className="detail"><summary>{lead.title} · {tracks[lead.track]??lead.track} · {lead.algorithm_score}/100 предварительно</summary>{safeUrl(lead.url)&&<a href={safeUrl(lead.url)!} target="_blank" rel="noreferrer">Открыть вакансию ↗</a>}<p className="preserve">{lead.description}</p><DescriptionEditor id={lead.id} onSaved={()=>setReload(n=>n+1)}/></details>)}</section>}{report.queue.length===0&&<p className="empty">Нет подходящих вакансий с описанием. Проверьте порог и профиль.</p>}{report.queue.map(c=><article className="candidate" key={c.id}><div className="panelHead"><div><small>{tracks[c.track]??c.track}</small><h3>{c.title}</h3></div><span className="score ai">{c.score}/100 AI</span></div><div className="findings">{[["Совпадения",c.matches],["Пробелы",c.gaps],["Неизвестно",c.unknowns]].map(([label,items])=><div key={label as string}><strong>{label as string}</strong><p>{(items as string[]).join(", ")||"—"}</p></div>)}</div><label>Письмо ({c.letter_source==="existing"?"существующий черновик":c.letter_source==="template"?"проверочный шаблон":"AI-черновик"})<textarea rows={7} value={letters[c.id]??c.letter} onChange={e=>setLetters(l=>({...l,[c.id]:e.target.value}))}/></label><p className="muted">Проверьте факты и нажмите «Сохранить черновик», чтобы записать письмо в базу.</p><div className="actions"><button className="primary" disabled={letterBusy!==null} onClick={()=>saveQueueLetter(c)}>{letterBusy===c.id?"Сохранение…":"Сохранить черновик"}</button><button className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText(letters[c.id]??c.letter);setCopyStatus(c.id+": скопировано");}catch{setCopyStatus("Не удалось скопировать. Выделите текст вручную.");}}}>Копировать письмо</button>{safeUrl(c.url)&&<a href={safeUrl(c.url)!} target="_blank" rel="noreferrer">Открыть источник ↗</a>}</div>{letterNotice[c.id]&&<p role="status">{letterNotice[c.id]}</p>}</article>)}<p role="status">{copyStatus}</p></>}
       </section>}
       <footer>Job Search Agent · Локальный MVP · Отправка откликов только вручную</footer>
     </main>
