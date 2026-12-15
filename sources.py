@@ -1,5 +1,8 @@
 """Official public Jobicy feed. One pass per hour; no automatic applications."""
 import argparse
+import imaplib
+import sqlite3
+import sys
 import json
 import time
 from datetime import datetime, timezone, timedelta
@@ -10,6 +13,7 @@ from urllib.request import Request, urlopen
 from contextlib import closing
 
 from agent import connect, store, terms
+from mail_adapter import extract_jobs, read_gmail
 
 ENDPOINT = "https://jobicy.com/api/jobs?" + urlencode({
     "count":100, "geo":"anywhere", "industry":"engineering,data-science",
@@ -131,18 +135,61 @@ def sync_jobicy(db, config):
     return report
 
 
+def sync_gmail(db, config, label, limit=100):
+    """Import selected notifications; do not mark messages read or infer outcomes."""
+    report = {"source":"HH/Gmail","messages":0,"added":0,"duplicates":0}
+    for raw in read_gmail(label, limit):
+        jobs = extract_jobs(raw)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            for job in jobs:
+                if db.execute("SELECT 1 FROM jobs WHERE id=?", (job["id"],)).fetchone():
+                    report["duplicates"] += 1
+                    continue
+                store(db, job, config)
+                report["added"] += 1
+        report["messages"] += 1
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", default="jobs.sqlite3")
     parser.add_argument("--config", default="config.local.json")
+    parser.add_argument("--every-minutes", type=int, default=0, help="0 = once, otherwise repeat while process runs (60–1440)")
+    parser.add_argument("--gmail-label", help="Optional explicitly selected Gmail label with HH notifications")
+    parser.add_argument("--no-jobicy", action="store_true", help="Only sync Gmail")
     args = parser.parse_args()
+    if args.every_minutes and not 60 <= args.every_minutes <= 1440:
+        parser.error("--every-minutes must be 0 or 60–1440")
+    if args.no_jobicy and not args.gmail_label:
+        parser.error("Select at least one source")
     try:
-        cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
-        with closing(connect(args.db)) as db:
-            print(json.dumps(sync_jobicy(db, cfg), ensure_ascii=False, indent=2))
-    except (OSError, ValueError, KeyError) as exc:
-        parser.exit(1, f"Source error: {type(exc).__name__}: {exc}\n")
+        while True:
+            failed = False
+            try:
+                cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                parser.exit(1, f"Config error: {type(exc).__name__}\n")
+            operations = []
+            if not args.no_jobicy:
+                operations.append(("Jobicy", lambda db: sync_jobicy(db, cfg)))
+            if args.gmail_label:
+                operations.append(("HH/Gmail", lambda db: sync_gmail(db, cfg, args.gmail_label)))
+            for name, operation in operations:
+                try:
+                    with closing(connect(args.db)) as db:
+                        result = operation(db)
+                    print(json.dumps(result, ensure_ascii=False), flush=True)
+                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, imaplib.IMAP4.error) as exc:
+                    failed = True
+                    print(f"{name}: {type(exc).__name__}; check connection/configuration", file=sys.stderr, flush=True)
+            if not args.every_minutes:
+                return int(failed)
+            time.sleep(args.every_minutes * 60)
+    except KeyboardInterrupt:
+        return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
