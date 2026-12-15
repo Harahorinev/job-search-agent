@@ -10,10 +10,10 @@ from urllib.error import HTTPError, URLError
 
 from agent import store, score_job
 from sources import plain, parse_date, ensure_source_tables
-from eligibility import FRONT, AI, OFF_TRACK, JUNIOR, MIXED_LEVEL
+from eligibility import FRONT, AI, OFF_TRACK, JUNIOR, MIXED_LEVEL, NON_ENGINEERING
 
 BASE = "https://career.habr.com/vacancies/rss"
-QUERIES = ("Frontend", "React", "React Native", "AI Engineer", "LLM", "Machine Learning")
+QUERIES = ("Frontend", "фронтенд", "React", "React Native", "Next.js", "TypeScript", "AI Engineer", "LLM", "Machine Learning", "RAG")
 MAX_BYTES = 5_000_000
 
 
@@ -88,7 +88,7 @@ def normalize(item, config, now):
     original = plain(item.findtext("title"))[:600]
     title, info = title_metadata(original)
     title = title[:300]
-    if not title or OFF_TRACK.search(title) or (JUNIOR.search(title) and not MIXED_LEVEL.search(title)):
+    if not title or OFF_TRACK.search(title) or NON_ENGINEERING.search(title) or (JUNIOR.search(title) and not MIXED_LEVEL.search(title)):
         return None, "title"
     if not (FRONT.search(title) or AI.search(title)):
         return None, "title"
