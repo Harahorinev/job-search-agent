@@ -193,3 +193,44 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         self.assertEqual(response.json()["track"],"frontend")
         self.assertEqual(self.client.get("/api/ai/queue").json()["needs_details"],[])
+
+    def test_tracker_reply_requires_review_and_dedupes(self):
+        self.client.post("/api/jobs",json={"url":"https://hh.ru/vacancy/123","title":"React Developer"})
+        self.client.post("/api/jobs/hh:123/status",json={"status":"applied","confirmed":True,"note":"Confirmed on HH"})
+        msg=EmailMessage()
+        msg["From"]="hr@example.org"
+        msg["Subject"]="Interview"
+        msg.set_content("We would like to invite you. https://hh.ru/vacancy/123")
+        data={"eml_base64":base64.b64encode(msg.as_bytes()).decode()}
+        self.assertEqual(self.client.post("/api/tracker/import",json=data).json()["added"],1)
+        self.assertEqual(self.client.post("/api/tracker/import",json=data).json()["duplicates"],1)
+        track=self.client.get("/api/tracker").json()
+        self.assertEqual(track["applications"][0]["status"],"applied")
+        self.assertTrue(track["applications"][0]["applied_at"])
+        reply=track["replies"][0]
+        self.assertEqual(reply["suggested_job_id"],"hh:123")
+        path="/api/tracker/replies/"+reply["id"]
+        payload={"job_id":"hh:123","status":"interview","note":"Invitation verified"}
+        self.assertEqual(self.client.post(path,json=payload).status_code,409)
+        self.assertEqual(self.client.get("/api/jobs/hh:123").json()["status"],"applied")
+        payload["confirmed"]=True
+        self.assertEqual(self.client.post(path,json=payload).status_code,200)
+        self.assertEqual(self.client.get("/api/jobs/hh:123").json()["status"],"interview")
+        self.assertEqual(self.client.get("/api/tracker").json()["replies"],[])
+        self.assertEqual(self.client.post(path,json=payload).status_code,409)
+
+    def test_reply_cannot_create_application(self):
+        self.client.post("/api/jobs",json={"url":"https://hh.ru/vacancy/222","title":"React Developer"})
+        msg=EmailMessage()
+        msg.set_content("https://hh.ru/vacancy/222")
+        data={"eml_base64":base64.b64encode(msg.as_bytes()).decode()}
+        self.client.post("/api/tracker/import",json=data)
+        reply=self.client.get("/api/tracker").json()["replies"][0]
+        self.assertIsNone(reply["suggested_job_id"])
+        path="/api/tracker/replies/"+reply["id"]
+        self.assertEqual(self.client.post(path,json={"job_id":"hh:222","status":"interview","note":"Check","confirmed":True}).status_code,409)
+        self.assertEqual(self.client.post(path,json={"dismiss":True}).status_code,200)
+        self.assertEqual(self.client.get("/api/jobs/hh:222").json()["status"],"new")
+
+    def test_distinct_mail_labels(self):
+        self.assertEqual(self.client.post("/api/scheduler/start",json={"gmail_label":"JobAgent","replies_label":"jobagent","once":True}).status_code,422)
