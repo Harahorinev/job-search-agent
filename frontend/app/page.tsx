@@ -101,7 +101,7 @@ export default function Home() {
         <button className={tab==="queue"?"active":""} onClick={()=>setTab("queue")}>02　AI-очередь</button>
         <button className={tab==="add"?"active":""} onClick={()=>setTab("add")}>03　Добавить</button>
       </nav>
-      <div className="local"><span className={health?"dot good":"dot"}/>{health?"Backend подключён":"Нет связи с backend"}<small>{health?.model ?? "127.0.0.1:8000"}</small></div>
+      <div className="local"><span className={health?"dot good":"dot"}/>{health?"Backend подключён":"Нет связи с backend"}<small>{health?.model ?? "127.0.0.1:8010"}</small></div>
     </aside>
     <main>
       <header><div><div className="eyebrow">Рабочее пространство / Поиск работы</div><h1>{tab==="jobs"?"Вакансии":tab==="queue"?"AI-очередь":"Новая вакансия"}</h1><p>Оценивайте предложения и готовьте отклики локально.</p></div><button className="secondary" onClick={()=>setReload(n=>n+1)}>Обновить</button></header>
