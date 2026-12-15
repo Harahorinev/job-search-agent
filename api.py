@@ -46,6 +46,7 @@ class SchedulerInput(BatchRequest):
     trudvsem: bool = False
     habr: bool = False
     wwr: bool = False
+    career_boards: bool = False
     habr_details: bool = False
     habr_details_limit: int = Field(default=5, ge=1, le=5)
     gmail_label: str | None = Field(default=None, max_length=80)
@@ -177,6 +178,12 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
         cfg = config()
         if data.habr_details and cfg.get("habr_public_details_allowed") is not True:
             raise HTTPException(422, "Загрузка карточек Хабра не разрешена в config.local.json")
+        if data.career_boards:
+            from career_boards import boards
+            try:
+                boards(cfg)
+            except ValueError as exc:
+                raise HTTPException(422,str(exc))
         options = data.model_dump(exclude={"once","refresh"})
         for key in ("gmail_label","replies_label"):
             value = (options[key] or "").strip()
