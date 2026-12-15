@@ -121,6 +121,9 @@ def run_cycle(db, cfg, model, options, stop_requested=None):
         if options.get("replies_label"):
             from tracker import sync_replies
             step("replies", lambda:sync_replies(db,options["replies_label"]))
+        if options.get("classify_replies"):
+            from reply_ai import classify_pending
+            step("reply_ai",lambda:classify_pending(db,model,limit=10,stop_requested=stop_requested))
         if options.get("habr"):
             from habr_source import sync_habr
             step("habr",lambda:sync_habr(db,cfg))
