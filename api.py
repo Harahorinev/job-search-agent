@@ -24,6 +24,7 @@ from local_env import load_mail_env
 import tracker
 import reply_ai
 import reply_drafts
+import outgoing
 import application_pack as packs
 from analytics import report as analytics_report
 
@@ -100,6 +101,16 @@ class SendPackInput(BaseModel):
     resume_id: str = Field(min_length=1,max_length=60)
     fingerprint: str = Field(min_length=64,max_length=64)
     recipient: str = Field(min_length=3,max_length=320)
+    confirmed: bool = False
+
+
+class OutgoingSelection(BaseModel):
+    id: str = Field(min_length=1,max_length=300)
+    approval_token: str = Field(min_length=64,max_length=64)
+
+
+class OutgoingSend(BaseModel):
+    selected: list[OutgoingSelection] = Field(min_length=1,max_length=5)
     confirmed: bool = False
 
 
@@ -265,6 +276,27 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             store(db, job, cfg)
             return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
 
+    @app.get("/api/outgoing")
+    def outgoing_preview():
+        try:
+            with closing(connect(db_path)) as db:
+                return {**outgoing.preview(db,config(),config_path.parent),"journal":outgoing.journal(db)}
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else "Cannot read local package")
+
+    @app.post("/api/outgoing/send")
+    def outgoing_send(data: OutgoingSend):
+        cfg=config()
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409,"Дождитесь окончания AI-анализа или планировщика")
+        try:
+            with closing(connect(db_path)) as db:
+                return outgoing.send_selected(db,cfg,config_path.parent,[s.model_dump() for s in data.selected],data.confirmed)
+        except (ValueError,OSError,sqlite3.Error) as exc:
+            raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else "Cannot prepare outgoing group")
+        finally:
+            batch_lock.release()
+
     @app.get("/api/resumes")
     def resume_inventory():
         try:
@@ -308,7 +340,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             raise HTTPException(409,"Wait for the current batch or scheduler cycle")
         try:
             with closing(connect(db_path)) as db:
-                return packs.send_pack(db,cfg,config_path.parent,job_id,data.resume_id,data.fingerprint,data.recipient.strip(),data.confirmed)
+                return packs.send_pack(db,cfg,config_path.parent,job_id,data.resume_id,data.fingerprint,data.recipient.strip(),data.confirmed,daily_limit=outgoing.limits(cfg)["daily_limit"])
         except LookupError:
             raise HTTPException(404,"Vacancy not found")
         except (ValueError,OSError,sqlite3.IntegrityError) as exc:
