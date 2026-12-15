@@ -29,7 +29,7 @@ const post = (body: object): RequestInit => ({method:"POST", headers:{"Content-T
 function safeUrl(raw: string | null) {
   try {
     const url = new URL(raw ?? "");
-    return url.protocol === "https:" && !url.username && !url.password && (((url.hostname === "hh.ru" || url.hostname.endsWith(".hh.ru")) && /^\/vacancy\/\d+\/?$/.test(url.pathname)) || (url.hostname === "jobicy.com" && url.pathname.startsWith("/jobs/")) || (url.hostname === "weworkremotely.com" && /^\/remote-jobs\/[a-zA-Z0-9-]+\/?$/.test(url.pathname)) || (url.hostname === "career.habr.com" && /^\/vacancies\/\d+\/?$/.test(url.pathname)) || (["trudvsem.ru","www.trudvsem.ru"].includes(url.hostname) && url.pathname.startsWith("/vacancy/card/"))) ? url.href : null;
+    return url.protocol === "https:" && !url.username && !url.password && (((url.hostname === "hh.ru" || url.hostname.endsWith(".hh.ru")) && /^\/vacancy\/\d+\/?$/.test(url.pathname)) || (url.hostname === "getmatch.ru" && /^\/vacancies\/\d+(?:-[a-zA-Z0-9-]+)?\/?$/.test(url.pathname)) || (url.hostname === "jobicy.com" && url.pathname.startsWith("/jobs/")) || (url.hostname === "weworkremotely.com" && /^\/remote-jobs\/[a-zA-Z0-9-]+\/?$/.test(url.pathname)) || (url.hostname === "career.habr.com" && /^\/vacancies\/\d+\/?$/.test(url.pathname)) || (["trudvsem.ru","www.trudvsem.ru"].includes(url.hostname) && url.pathname.startsWith("/vacancy/card/"))) ? url.href : null;
   } catch { return null; }
 }
 function salary(job: Job) {
@@ -191,7 +191,7 @@ export default function Home() {
         {detail && <article className="detail"><div className="panelHead"><h2>{detail.title}</h2><button className="secondary" onClick={()=>setDetail(null)}>Закрыть</button></div><p>{detail.company || "Компания не указана"}</p><p className="preserve">{detail.description || "Описание отсутствует"}</p>{safeUrl(detail.url)&&<a href={safeUrl(detail.url)!} target="_blank" rel="noreferrer">Открыть источник ↗</a>}{["new","review","draft"].includes(detail.status)&&<details><summary>Уточнить описание вакансии</summary><DescriptionEditor key={detail.id} id={detail.id} onSaved={()=>{void api<Job>("jobs/"+encodeURIComponent(detail.id)).then(j=>{setDetail(d=>d?.id===j.id?j:d);setReload(n=>n+1);}).catch(e=>setError(errorText(e)));}}/></details>}<JobActions key={detail.id} job={detail} onChange={j=>{setDetail(d=>d?{...d,...j}:d);setReload(n=>n+1);}}/></article>}
       </section>}
       {tab==="add" && <section className="panel"><h2>Добавить или уточнить вакансию HH</h2><p>Вставьте прямую ссылку, название и описание. Статус существующей вакансии сохраняется.</p><form className="stack" onSubmit={addJob}>
-        <label>Ссылка HH<input type="url" required maxLength={2048} value={form.url} onChange={e=>setForm(f=>({...f,url:e.target.value}))} placeholder="https://hh.ru/vacancy/123"/></label>
+        <label>Ссылка HH / getmatch<input type="url" required maxLength={2048} value={form.url} onChange={e=>setForm(f=>({...f,url:e.target.value}))} placeholder="https://hh.ru/vacancy/123"/></label>
         <label>Название<input required maxLength={300} value={form.title} onChange={e=>setForm(f=>({...f,title:e.target.value}))}/></label>
         <label>Компания<input maxLength={300} value={form.company} onChange={e=>setForm(f=>({...f,company:e.target.value}))}/></label>
         <label>Описание и требования<textarea rows={10} maxLength={30000} value={form.description} onChange={e=>setForm(f=>({...f,description:e.target.value}))}/></label>
