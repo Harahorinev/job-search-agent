@@ -89,13 +89,13 @@ def payload(reply,model,language,context):
                   "subject":reply["subject"],"excerpt":reply["excerpt"],"candidate_context":context},ensure_ascii=False)}]}
 
 
-def generate(db,ident,model,language,context="",use_ai=True):
+def generate(db,ident,model,language,context="",use_ai=True,preview=False):
     check_language(language)
     if not isinstance(context,str) or len(context)>2000:
         raise ValueError("Контекст кандидата должен быть не длиннее 2000 символов")
     reply=load_reply(db,ident)
     previous=lookup(db,ident)
-    if previous:
+    if previous and not preview:
         return previous,True
     body=TEMPLATES[language][reply["kind"]]
     source="template"
@@ -109,6 +109,8 @@ def generate(db,ident,model,language,context="",use_ai=True):
             source="ai"
         except (ValueError,TypeError,KeyError,OSError):
             source="template_fallback"
+    if preview:
+        return {"body":body,"language":language,"source":source,"updated_at":None},False
     # Never overwrite existing text, including concurrent edits or reviewed drafts.
     with db:
         cursor=db.execute("""INSERT OR IGNORE INTO reply_drafts(reply_id,body,language,source)
