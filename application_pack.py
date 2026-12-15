@@ -87,13 +87,15 @@ def overview(db, config, root, job_id):
             "relevant_verified_skills":terms(job["title"]+" "+(job["description"] or ""),verified)}
 
 
-def prepare_pack(db, config, root, job_id, resume_id):
+def prepare_pack(db, config, root, job_id, resume_id, *, draft_letter=None):
     job = eligible_job(db,job_id)
     entry = next((e for e in catalog(config,root,job) if e["id"]==resume_id),None)
     if entry is None or not entry["available"]:
         raise ValueError("Select an available local resume")
     letter = (job["letter"] or "").strip()
-    if not letter or job["status"]!="draft":
+    if draft_letter is not None and not letter:
+        letter = draft_letter.strip()
+    if not letter or len(letter)>20000 or (job["status"]!="draft" and draft_letter is None):
         raise ValueError("Save the reviewed cover letter as a draft first")
     with entry["_path"].open("rb") as f:
         pdf = f.read(MAX_PDF+1)
@@ -115,7 +117,7 @@ def archive(metadata,pdf):
         z.writestr("vacancy.txt",metadata["title"]+"\n"+(metadata["url"] or "")+"\n"+metadata["subject"])
     return buf.getvalue()
 
-def send_pack(db,config,root,job_id,resume_id,fingerprint,recipient,confirmed):
+def send_pack(db,config,root,job_id,resume_id,fingerprint,recipient,confirmed,*,draft_letter=None,expected_description_hash=None,expected_company=None,daily_limit=None,unique_recipient=False):
     """Send exactly the reviewed saved letter and PDF; record before SMTP."""
     from email.message import EmailMessage
     from email.utils import make_msgid
@@ -126,7 +128,16 @@ def send_pack(db,config,root,job_id,resume_id,fingerprint,recipient,confirmed):
     user,password = credentials()
     with db:
         db.execute("BEGIN IMMEDIATE")
-        meta,pdf = prepare_pack(db,config,root,job_id,resume_id)
+        job=eligible_job(db,job_id)
+        if expected_description_hash is not None and (hashlib.sha256((job["description"] or "").encode()).hexdigest()!=expected_description_hash or (job["company"] or "")!=expected_company):
+            raise ValueError("Vacancy changed; review it again")
+        if daily_limit is not None:
+            used=db.execute("SELECT count(*) FROM email_outbox WHERE created_at>=datetime('now','-24 hours')").fetchone()[0]
+            if used>=daily_limit:
+                raise ValueError("Daily email attempt limit reached")
+        if unique_recipient and db.execute("SELECT 1 FROM email_outbox WHERE lower(recipient)=lower(?) AND created_at>=datetime('now','-24 hours')",(recipient,)).fetchone():
+            raise ValueError("An application to this address was already attempted in the last 24 hours")
+        meta,pdf = prepare_pack(db,config,root,job_id,resume_id,draft_letter=draft_letter)
         if meta["fingerprint"] != fingerprint:
             raise ValueError("Package changed; review it again")
         msg = EmailMessage()
@@ -134,6 +145,9 @@ def send_pack(db,config,root,job_id,resume_id,fingerprint,recipient,confirmed):
         msg["Message-ID"] = make_msgid()
         msg.set_content(meta["letter"])
         msg.add_attachment(pdf,maintype="application",subtype="pdf",filename=meta["filename"])
+        if draft_letter is not None and (job["status"]!="draft" or not (job["letter"] or "").strip()):
+            db.execute("UPDATE jobs SET status='draft',letter=? WHERE id=?",(meta["letter"],job_id))
+            db.execute("INSERT INTO history(job_id,status,note) VALUES (?,'draft','Письмо подтверждено в групповой очереди')",(job_id,))
         db.execute("INSERT INTO email_outbox(job_id,recipient,message_id,state) VALUES (?,?,?,'pending')",
                    (job_id,recipient,str(msg["Message-ID"])))
     try:
