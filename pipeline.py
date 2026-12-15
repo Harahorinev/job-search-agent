@@ -5,6 +5,7 @@ from contextlib import closing
 from threading import Event, Lock, Thread
 
 from agent import connect
+from eligibility import exclusion
 from ai_batch import prepare
 from sources import sync_jobicy, sync_gmail
 
@@ -28,7 +29,7 @@ def save_queue(db, report):
             (json.dumps(report,ensure_ascii=False),time.time()))
 
 
-def read_queue(db):
+def read_queue(db, config=None):
     ensure_tables(db)
     row = db.execute("SELECT report,updated FROM queue_snapshot WHERE id=1").fetchone()
     if not row:
@@ -36,14 +37,14 @@ def read_queue(db):
     result = json.loads(row[0])
     active = []
     for candidate in result["queue"]:
-        job = db.execute("""SELECT title,url,track,letter FROM jobs WHERE id=?
+        job = db.execute("""SELECT * FROM jobs WHERE id=?
             AND status IN ('new','review','draft')
             AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.job_id=jobs.id)""",
             (candidate["id"],)).fetchone()
-        if job is None or job[0] != candidate["title"] or job[1] != candidate["url"] or job[2] != candidate["track"]:
+        if job is None or job["title"] != candidate["title"] or job["url"] != candidate["url"] or job["track"] != candidate["track"] or exclusion(dict(job), config or {}):
             continue
-        if job[3]:
-            candidate = {**candidate,"letter":job[3],"letter_source":"existing"}
+        if job["letter"]:
+            candidate = {**candidate,"letter":job["letter"],"letter_source":"existing"}
         active.append(candidate)
     return {**result,"queue":active,"updated_at":row[1]}
 
@@ -81,6 +82,7 @@ def run_cycle(db, cfg, model, options):
             save_queue(db,result)
             report["ai"] = {k:result[k] for k in ("assessed","cache_hits","errors")}
             report["ai"]["queued"] = len(result["queue"])
+            report["ai"]["prefiltered"] = result.get("prefiltered", {})
             if result["errors"]:
                 report["errors"].append({"stage":"ai","error":"PartialFailure"})
         except Exception as exc:
