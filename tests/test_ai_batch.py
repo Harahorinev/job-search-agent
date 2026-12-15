@@ -78,3 +78,17 @@ class BatchTests(unittest.TestCase):
         self.assertNotIn("Vite",result["queue"][0]["letter"])
         self.assertIn("React",result["queue"][0]["letter"])
         self.assertEqual(result["errors"],[])
+
+    @patch("ai_batch.request_json")
+    def test_habr_announcement_does_not_spend_ai_limit(self, request):
+        self.cfg["salary_target"]=190000
+        self.cfg["tracks"]["frontend"].update(skills=["React"],titles=["Frontend"])
+        self.db.execute("INSERT INTO jobs(id,title,url,description,track,score,status) VALUES (?,?,?,?,?,?,?)",
+                        ("habr:1","Frontend React","https://career.habr.com/vacancies/1","Краткое RSS описание React","frontend",99,"new"))
+        self.db.commit()
+        request.side_effect=self.answer
+        result=prepare(self.db,self.cfg,"test")
+        self.assertEqual(result["assessed"],2)
+        self.assertEqual([x["id"] for x in result["needs_details"]],["habr:1"])
+        self.assertNotIn("habr:1",[x["id"] for x in result["queue"]])
+        self.assertEqual(request.call_count,3)
