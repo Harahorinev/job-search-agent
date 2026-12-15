@@ -1,4 +1,6 @@
+import base64
 import json
+from email.message import EmailMessage
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,3 +63,40 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), prepare.return_value)
         self.assertEqual(prepare.call_args.args[3:7], (2, 0, 1, False))
+
+    def test_letter_status_and_history(self):
+        self.client.post("/api/jobs", json={"url":"https://hh.ru/vacancy/123","title":"React"})
+        url = "/api/jobs/hh:123"
+        self.assertEqual(self.client.post(url+"/letter", json={"letter":"   "}).status_code, 422)
+        saved = self.client.post(url+"/letter", json={"letter":"Reviewed letter"})
+        self.assertEqual(saved.json()["status"], "draft")
+        self.assertEqual(self.client.post(url+"/status", json={"status":"applied"}).status_code, 422)
+        response = self.client.post(url+"/status", json={"status":"applied","confirmed":True,"note":"Confirmed on HH"})
+        self.assertEqual(response.json()["status"], "applied")
+        self.assertEqual(self.client.post(url+"/letter", json={"letter":"Another"}).status_code, 409)
+        self.assertEqual(self.client.post(url+"/status", json={"status":"new"}).status_code, 409)
+        history = self.client.get(url+"/history").json()
+        self.assertEqual([x["status"] for x in history], ["applied","draft"])
+        self.assertEqual(self.client.get(url).json()["letter"], "Reviewed letter")
+
+    def test_mail_import_is_idempotent(self):
+        msg = EmailMessage()
+        msg.set_content("https://hh.ru/vacancy/123")
+        data = {"eml_base64":base64.b64encode(msg.as_bytes()).decode()}
+        url = "/api/import/mail"
+        self.assertEqual(self.client.post(url,json=data).json(), {"found":1,"added":1,"duplicates":0})
+        self.client.post("/api/jobs",json={"url":"https://hh.ru/vacancy/123","title":"React","description":"Reviewed"})
+        self.assertEqual(self.client.post(url,json=data).json(), {"found":1,"added":0,"duplicates":1})
+        self.assertEqual(self.client.get("/api/jobs/hh:123").json()["description"],"Reviewed")
+        self.assertEqual(self.client.post(url,json={"eml_base64":"!!!"}).status_code,422)
+
+    def test_outbox_blocks_changes(self):
+        self.client.post("/api/jobs",json={"url":"https://hh.ru/vacancy/123","title":"React"})
+        db = connect(self.db)
+        try:
+            db.execute("INSERT INTO email_outbox(job_id,recipient,message_id,state) VALUES ('hh:123','example@example.org','test','pending')")
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(self.client.post("/api/jobs/hh:123/letter",json={"letter":"Draft"}).status_code,409)
+        self.assertEqual(self.client.post("/api/jobs/hh:123/status",json={"status":"review"}).status_code,409)
