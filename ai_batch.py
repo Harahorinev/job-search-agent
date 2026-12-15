@@ -35,7 +35,10 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )""")
     db.commit()
-    report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {}}
+    from habr_source import repair_imported
+    repaired = repair_imported(db, config)
+    report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {},
+              "assessments": [], "remaining": 0, "metadata_repaired": repaired}
     db.row_factory = sqlite3.Row
     for track, profile in config["tracks"].items():
         rows = db.execute(
@@ -53,6 +56,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
                 report["prefiltered"][reason] = report["prefiltered"].get(reason, 0) + 1
                 continue
             if attempted >= limit:
+                report["remaining"] += 1
                 continue
             attempted += 1
             try:
@@ -60,6 +64,9 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
                                      "analysis", validate_analysis, refresh)
                 report["assessed"] += 1
                 report["cache_hits"] += int(hit)
+                report["assessments"].append({"id":job["id"], "title":job["title"], "track":track,
+                    "score":result["score"], "algorithm_score":job["score"], "description_length":len(job["description"]),
+                    "matches":result["matches"], "gaps":result["gaps"], "unknowns":result["unknowns"], "cache_hit":hit})
                 if result["score"] >= min_score:
                     ranked.append((job, result))
             except (OSError, ValueError, KeyError, TypeError) as exc:
