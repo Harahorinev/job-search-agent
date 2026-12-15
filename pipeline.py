@@ -67,12 +67,15 @@ def recent_runs(db):
             db.execute("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 20")]
 
 
-def run_cycle(db, cfg, model, options):
+def run_cycle(db, cfg, model, options, stop_requested=None):
     ensure_tables(db)
     with db:
         run_id = db.execute("INSERT INTO pipeline_runs(started,state) VALUES (?,'running')",(time.time(),)).lastrowid
     report = {"sources":{},"errors":[]}
     def step(name, action):
+        if stop_requested is not None and stop_requested():
+            report["stopped"] = True
+            return
         try:
             result = action()
             report["sources"][name] = result
@@ -102,8 +105,12 @@ def run_cycle(db, cfg, model, options):
             from habr_details import sync_details
             step("habr_details",lambda:sync_details(db,cfg,options.get("habr_details_limit",5)))
         try:
-            result = prepare(db,cfg,model,options["limit"],options["min_score"],options["per_track"],False)
-            save_queue(db,result)
+            kwargs = {"stop_requested":stop_requested} if stop_requested is not None else {}
+            result = prepare(db,cfg,model,options["limit"],options["min_score"],options["per_track"],False,**kwargs)
+            if result.get("stopped"):
+                report["stopped"] = True
+            else:
+                save_queue(db,result)
             report["ai"] = {k:result[k] for k in ("assessed","cache_hits","errors")}
             report["ai"]["queued"] = len(result["queue"])
             report["ai"]["prefiltered"] = result.get("prefiltered", {})
@@ -119,7 +126,7 @@ def run_cycle(db, cfg, model, options):
     finally:
         with db:
             db.execute("UPDATE pipeline_runs SET finished=?,state=?,report=? WHERE id=?",
-                (time.time(),"partial" if report["errors"] else "success",
+                (time.time(),"stopped" if report.get("stopped") else "partial" if report["errors"] else "success",
                  json.dumps(report,ensure_ascii=False),run_id))
     return report
 
@@ -169,7 +176,7 @@ class Scheduler:
                     try:
                         cfg = self.config()
                         with closing(connect(self.db_path)) as db:
-                            run_cycle(db,cfg,self.model,options)
+                            run_cycle(db,cfg,self.model,options,self.stop_event.is_set)
                     except Exception as exc:
                         with self.guard:
                             self.error = type(exc).__name__
