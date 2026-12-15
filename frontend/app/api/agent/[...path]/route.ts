@@ -42,7 +42,7 @@ async function proxy(request: NextRequest, context: Context) {
       method: request.method, body,
       headers: isPost ? { "Content-Type": "application/json" } : {},
       cache: "no-store", redirect: "error",
-      signal: AbortSignal.timeout(route.endsWith("/classify") ? 200000 : route.endsWith("/package/send") ? 120000 : route === "ai/queue" ? 600000 : route === "sources/jobicy" ? 45000 : 15000),
+      signal: AbortSignal.timeout(route.endsWith("/classify") ? 380000 : route.endsWith("/package/send") ? 120000 : route === "ai/queue" ? 600000 : route === "sources/jobicy" ? 45000 : 15000),
     });
     if (!isPost && route.endsWith("/package/download") && response.ok) {
       return new NextResponse(await response.arrayBuffer(),{status:response.status,headers:{"Content-Type":"application/zip","Content-Disposition":"attachment; filename=application.zip","Cache-Control":"no-store"}});
