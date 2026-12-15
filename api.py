@@ -46,6 +46,10 @@ class VacancyInput(BaseModel):
     description: str | None = Field(default=None, max_length=30000)
 
 
+class DescriptionInput(BaseModel):
+    description: str = Field(min_length=30, max_length=28000)
+
+
 class LetterInput(BaseModel):
     letter: str = Field(min_length=1, max_length=20000)
 
@@ -151,6 +155,35 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                     job[key] = value
             store(db, job, cfg)
             return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    @app.post("/api/jobs/{job_id}/description")
+    def update_description(job_id: str, data: DescriptionInput):
+        description = data.description.strip()
+        if len(description) < 30:
+            raise HTTPException(422, "Добавьте полное описание вакансии")
+        cfg = config()
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409, "Дождитесь завершения AI-анализа")
+        try:
+            with closing(connect(db_path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+                if row is None:
+                    raise HTTPException(404, "Vacancy not found")
+                if row["status"] not in ("new","review","draft") or db.execute(
+                    "SELECT 1 FROM email_outbox WHERE job_id=?", (job_id,)
+                ).fetchone():
+                    raise HTTPException(409, "Нельзя менять описание после попытки отклика")
+                job = dict(row)
+                prefix = ""
+                if job_id.startswith("habr:"):
+                    prefix = "\n".join(line for line in (job["description"] or "").splitlines()
+                                       if line.startswith(("Источник: Хабр Карьера", "Заголовок RSS:", "Дата публикации:"))) + "\n"
+                job["description"] = prefix + "Описание уточнено пользователем:\n" + description
+                store(db, job, cfg)
+                return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        finally:
+            batch_lock.release()
 
     @app.post("/api/jobs/{job_id}/letter")
     def save_letter(job_id: str, data: LetterInput):
