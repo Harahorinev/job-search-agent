@@ -108,6 +108,7 @@ def run_cycle(db, cfg, model, options):
             report["ai"]["queued"] = len(result["queue"])
             report["ai"]["prefiltered"] = result.get("prefiltered", {})
             report["ai"]["remaining"] = result.get("remaining", 0)
+            report["ai"]["new_attempts"] = result.get("new_attempts", 0)
             report["ai"]["needs_details"] = len(result.get("needs_details", []))
             report["ai"]["metadata_repaired"] = result.get("metadata_repaired", 0)
             if result["errors"]:
