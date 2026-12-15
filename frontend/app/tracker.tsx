@@ -30,7 +30,7 @@ function DraftEditor({ident,initial,disabled=false}:{ident:string;initial:Draft|
     if(initial&&!dirty&&!busy&&(!saved||saved.body!==initial.body||saved.language!==initial.language||saved.source!==initial.source)){
       setSaved(initial);setBody(initial.body);setLanguage(initial.language);
     }
-  },[initial,dirty,busy,saved]);
+  },[initial?.body,initial?.language,initial?.source,initial?.updated_at]);
   async function generate(){
     setBusy(true);setNotice("");
     try{
@@ -58,7 +58,7 @@ function DraftEditor({ident,initial,disabled=false}:{ident:string;initial:Draft|
     <label>Текст ответа<textarea rows={5} maxLength={4000} value={body} disabled={busy||disabled} onChange={e=>{setBody(e.target.value);setDirty(true);}}/></label>
     <div className="actions"><button type="button" className="secondary" disabled={busy||disabled||!body.trim()} onClick={()=>void save()}>Сохранить черновик</button><button type="button" className="secondary" disabled={busy||disabled||!body.trim()} onClick={()=>void copy()}>Копировать текст</button></div>
     {saved&&!dirty&&<small>Сохранён локально · {saved.source==="template"?"шаблон":saved.source==="ai"?"AI":saved.source==="manual"?"редактирование":"резервный шаблон"}</small>}
-    {dirty&&<small>Есть несохранённые изменения</small>}
+    {dirty&&<small>Есть несохранённые изменения. Сохраните черновик до завершения проверки письма.</small>}
     {notice&&<p role="status">{notice}</p>}
   </div>
 }
