@@ -57,7 +57,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
     from habr_source import repair_imported
     repaired = repair_imported(db, config)
     report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {},
-              "assessments": [], "stopped": False, "remaining": 0, "new_attempts": 0, "refresh_pending": 0, "metadata_repaired": repaired, "needs_details": []}
+              "assessments": [], "min_score": min_score, "stopped": False, "remaining": 0, "new_attempts": 0, "refresh_pending": 0, "metadata_repaired": repaired, "needs_details": []}
     def stopped():
         if stop_requested is not None and stop_requested():
             report["stopped"] = True
@@ -96,7 +96,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
             report["assessed"] += 1
             report["cache_hits"] += int(hit)
             report["assessments"].append({"id":job["id"], "title":job["title"], "track":track,
-                "score":result["score"], "algorithm_score":job["score"], "description_length":len(job["description"]),
+                "score":result["score"], "url":job["url"], "description_hash":hashlib.sha256(job["description"].encode()).hexdigest(), "algorithm_score":job["score"], "description_length":len(job["description"]),
                 "matches":result["matches"], "gaps":result["gaps"], "unknowns":result["unknowns"], "cache_hit":hit})
             if result["score"] >= min_score:
                 ranked.append((job, result))
