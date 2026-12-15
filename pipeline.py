@@ -61,7 +61,10 @@ def run_cycle(db, cfg, model, options):
     report = {"sources":{},"errors":[]}
     def step(name, action):
         try:
-            report["sources"][name] = action()
+            result = action()
+            report["sources"][name] = result
+            if result.get("errors"):
+                report["errors"].append({"stage":name,"error":"PartialFailure"})
         except Exception as exc:
             db.rollback()
             report["errors"].append({"stage":name,"error":type(exc).__name__})
