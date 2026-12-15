@@ -5,6 +5,7 @@ import { JobActions, MailImport, SourceSync } from "./job-actions";
 import SchedulerPanel from "./scheduler";
 import TrackerPanel from "./tracker";
 import ApplicationPack from "./application-pack";
+import ResumeInventory from "./resume-inventory";
 
 type Job = { id: string; title: string; company: string | null; url: string | null; description: string | null; track: string; status: string; score: number; salary_from: number | null; salary_to: number | null; currency: string | null; gross: number | null; letter: string | null };
 type Stats = { total: number; groups: {track: string; status: string; count: number}[] };
@@ -12,7 +13,7 @@ type Health = {status: string; model: string; profile_configured: boolean};
 type Candidate = {id: string; title: string; url: string; track: string; score: number; matches: string[]; gaps: string[]; unknowns: string[]; letter: string; letter_source: string};
 type Lead = {id:string;title:string;url:string;track:string;algorithm_score:number;description:string;salary_from:number|null;salary_to:number|null;currency:string|null};
 type Report = {new_attempts?:number;refresh_pending?:number;needs_details?: Lead[]; queue: Candidate[]; errors: {id: string; stage: string; error: string}[]; assessed: number; cache_hits: number; prefiltered?: Record<string,number>; remaining?: number; metadata_repaired?: number; assessments?: {id:string;title:string;track:string;score:number;algorithm_score:number;description_length:number;matches:string[];gaps:string[];unknowns:string[];cache_hit:boolean}[]};
-type AITask = {id:string|null;state:"idle"|"running"|"success"|"error";busy:boolean;error:string|null;progress:{stage:string;title:string|null;assessed:number;queued:number;errors:number;needs_details:number}|null};
+type AITask = {id:string|null;state:"idle"|"running"|"success"|"error"|"stopped";busy:boolean;stopping?:boolean;error:string|null;progress:{stage:string;title:string|null;assessed:number;queued:number;errors:number;needs_details:number}|null};
 const stageNames: Record<string,string> = {starting:"Запуск",selecting:"Отбор вакансий",analysis:"Оценка вакансии",ranking:"Ранжирование",letter:"Подготовка письма",saving:"Сохранение"};
 type List = {items: Job[]; total: number};
 const tracks: Record<string,string> = {frontend:"Frontend", ai:"AI Engineer", unknown:"Не определено"};
@@ -80,7 +81,7 @@ export default function Home() {
   const [form,setForm] = useState({url:"",title:"",company:"",description:""});
   const [saving,setSaving] = useState(false);
   const [formError,setFormError] = useState("");
-  const [batch,setBatch] = useState({limit:"5",min_score:"70",per_track:"3",refresh:false});
+  const [batch,setBatch] = useState({limit:"5",min_score:"70",per_track:"3",refresh:false,all:true});
   const [report,setReport] = useState<Report|null>(null);
   const [task,setTask] = useState<AITask|null>(null);
   const [starting,setStarting] = useState(false);
@@ -144,15 +145,19 @@ export default function Home() {
     } catch (e) {setFormError(errorText(e));} finally {setSaving(false);}
   }
   const validInteger = (value: string, min: number, max: number) => value.trim() !== "" && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
-  const batchValid = validInteger(batch.limit,1,200) && validInteger(batch.min_score,0,100) && validInteger(batch.per_track,1,50);
+  const batchValid = (batch.all || validInteger(batch.limit,1,200)) && validInteger(batch.min_score,0,100) && validInteger(batch.per_track,1,50);
   async function runBatch(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (running) return;
     if (!batchValid) {setBatchError("Введите целые числа в допустимых диапазонах.");return;}
     setStarting(true);setBatchError("");setLetters({});setCopyStatus("");setLetterNotice({});
-    try {setTask(await api<AITask>("ai/task",post({...batch,limit:Number(batch.limit),min_score:Number(batch.min_score),per_track:Number(batch.per_track)})));}
+    try {setTask(await api<AITask>("ai/task",post({limit:batch.all?0:Number(batch.limit),min_score:Number(batch.min_score),per_track:Number(batch.per_track),refresh:batch.refresh})));}
     catch(e) {setBatchError(errorText(e));}
     finally {setStarting(false);}
+  }
+  async function stopAI() {
+    try {setTask(await api<AITask>("ai/task/stop",post({})));}
+    catch(e){setBatchError(errorText(e));}
   }
   async function saveQueueLetter(c: Candidate) {
     setLetterBusy(c.id);
@@ -186,6 +191,7 @@ export default function Home() {
       <section className="metrics" aria-label="Статистика">
         {[["Всего",stats?.total],["В работе",count(["new","review","draft"])],["Отклик / далее",count(["applied","rejected","interview","offer"])],["Собеседования",count(["interview"])]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value ?? "—"}</strong></div>)}
       </section>
+      {tab==="import" && <ResumeInventory revision={reload}/>}
       {tab==="tracker" && <TrackerPanel revision={reload} onChange={()=>setReload(n=>n+1)}/>}
       {tab==="jobs" && <section className="panel">
         <div className="panelHead"><div><h2>База вакансий</h2><p>Исходный алгоритмический балл, не оценка AI.</p></div><button className="primary" onClick={()=>setTab("add")}>+ Добавить вакансию</button></div>
@@ -211,11 +217,12 @@ export default function Home() {
       )}
       {tab==="scheduler" && <SchedulerPanel/>}
       {tab==="queue" && <section className="panel"><h2>Подготовить AI-очередь</h2><p>Оценка и письмо формируются локальной моделью. Отклики не отправляются.</p><form onSubmit={runBatch} className="filters batch">
-        <label>Новых AI-оценок на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.value}))}/></label>
+        <label className="check"><input type="checkbox" checked={batch.all} disabled={running} onChange={e=>setBatch(b=>({...b,all:e.target.checked}))}/> Оценить все доступные вакансии</label>
+        {!batch.all&&<label>Новых AI-оценок на направление<input type="number" min={1} max={200} required disabled={running} value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.value}))}/></label>}
         <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.value}))}/></label>
         <label>Писем на направление<input type="number" min={1} max={50} required value={batch.per_track} onChange={e=>setBatch(b=>({...b,per_track:e.target.value}))}/></label>
         <label className="check"><input type="checkbox" checked={batch.refresh} onChange={e=>setBatch(b=>({...b,refresh:e.target.checked}))}/> Обновить кеш</label><button className="primary" disabled={!task||!!pollError||running||!batchValid}>{running?"AI обрабатывает…":"Запустить AI"}</button>
-      </form>{running&&<p role="status" className="notice">{task?.state==="running" ? "AI: "+(stageNames[task.progress?.stage??""]??"Обработка") : starting?"Запуск задачи…":"Другая операция выполняется на backend."} {task?.state==="running"&&task.progress&&<> · Оценено: {task.progress.assessed} · Писем: {task.progress.queued} · Ошибок: {task.progress.errors} · Требуется описание: {task.progress.needs_details}{task.progress.title&&<> · {task.progress.title}</>}</>} Можно закрыть или обновить страницу.</p>}{pollError&&<p role="alert" className="notice">Не удалось проверить статус: {pollError}. Проверка повторится автоматически.</p>}{task?.state==="error"&&<p role="alert" className="notice">AI-задача завершилась ошибкой: {task.error}. Проверьте терминал backend.</p>}{!running&&task?.state==="success"&&<p role="status">Последняя AI-задача завершена. Результат сохранён.</p>}{batchError&&<div role="alert" className="notice">{batchError}</div>}
+      </form>{task?.state==="running"&&<button className="secondary" disabled={task.stopping} onClick={()=>void stopAI()}>{task.stopping?"Остановка…":"Остановить AI"}</button>}{!running&&task?.state==="stopped"&&<p role="status">Анализ остановлен. Новые оценки сохранены в кеше, последняя завершённая очередь не изменена.</p>}{running&&<p role="status" className="notice">{task?.state==="running" ? "AI: "+(stageNames[task.progress?.stage??""]??"Обработка") : starting?"Запуск задачи…":"Другая операция выполняется на backend."} {task?.state==="running"&&task.progress&&<> · Оценено: {task.progress.assessed} · Писем: {task.progress.queued} · Ошибок: {task.progress.errors} · Требуется описание: {task.progress.needs_details}{task.progress.title&&<> · {task.progress.title}</>}</>} Можно закрыть или обновить страницу.</p>}{pollError&&<p role="alert" className="notice">Не удалось проверить статус: {pollError}. Проверка повторится автоматически.</p>}{task?.state==="error"&&<p role="alert" className="notice">AI-задача завершилась ошибкой: {task.error}. Проверьте терминал backend.</p>}{!running&&task?.state==="success"&&<p role="status">Последняя AI-задача завершена. Результат сохранён.</p>}{batchError&&<div role="alert" className="notice">{batchError}</div>}
       {!running&&report&&<><div className="summary">Оценено: {report.assessed} · Новых запросов анализа: {report.new_attempts??"—"} · Кеш: {report.cache_hits} · В очереди: {report.queue.length} · Ошибок: {report.errors.length} · Исключено до AI: {Object.values(report.prefiltered??{}).reduce((a,b)=>a+b,0)}</div>{report.errors.length>0&&<div className="notice">{report.errors.map((e,i)=><div key={i}>{e.id}: {e.stage} — {e.error}</div>)}</div>}{report.assessments&&<details className="detail"><summary>Все AI-оценки ({report.assessments.length}) · ожидают оценки: {report.remaining??0} · ждут обновления кеша: {report.refresh_pending??0}</summary>{report.assessments.map(a=><div key={a.id}><p><strong>{a.title}</strong> · {tracks[a.track]??a.track} · {a.score}/100 AI</p><small>Алгоритм: {a.algorithm_score} · описание: {a.description_length} символов{a.cache_hit?" · кеш":""}</small><p>Пробелы: {a.gaps.join(", ")||"—"}</p><p>Неизвестно: {a.unknowns.join(", ")||"—"}</p></div>)}</details>}{!!report.needs_details?.length&&<section className="detail"><h3>Требуется полное описание ({report.needs_details.length})</h3><p>RSS и уведомления могут содержать только ссылки или краткие анонсы. Эти вакансии не отклонены и пока не оценены моделью.</p>{report.needs_details.map(lead=><details key={lead.id} className="detail"><summary>{lead.title} · {tracks[lead.track]??lead.track} · {lead.algorithm_score}/100 предварительно</summary>{safeUrl(lead.url)&&<a href={safeUrl(lead.url)!} target="_blank" rel="noreferrer">Открыть вакансию ↗</a>}<p className="preserve">{lead.description}</p><DescriptionEditor id={lead.id} title={lead.title} onSaved={()=>setReload(n=>n+1)}/></details>)}</section>}{report.queue.length===0&&<p className="empty">Нет подходящих вакансий с описанием. Проверьте порог и профиль.</p>}{report.queue.map(c=><article className="candidate" key={c.id}><div className="panelHead"><div><small>{tracks[c.track]??c.track}</small><h3>{c.title}</h3></div><span className="score ai">{c.score}/100 AI</span></div><div className="findings">{[["Совпадения",c.matches],["Пробелы",c.gaps],["Неизвестно",c.unknowns]].map(([label,items])=><div key={label as string}><strong>{label as string}</strong><p>{(items as string[]).join(", ")||"—"}</p></div>)}</div><label>Письмо ({c.letter_source==="existing"?"существующий черновик":c.letter_source==="template"?"проверочный шаблон":"AI-черновик"})<textarea rows={7} value={letters[c.id]??c.letter} onChange={e=>setLetters(l=>({...l,[c.id]:e.target.value}))}/></label><p className="muted">Проверьте факты и нажмите «Сохранить черновик», чтобы записать письмо в базу.</p><div className="actions"><button className="primary" disabled={letterBusy!==null} onClick={()=>saveQueueLetter(c)}>{letterBusy===c.id?"Сохранение…":"Сохранить черновик"}</button><button className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText(letters[c.id]??c.letter);setCopyStatus(c.id+": скопировано");}catch{setCopyStatus("Не удалось скопировать. Выделите текст вручную.");}}}>Копировать письмо</button>{safeUrl(c.url)&&<a href={safeUrl(c.url)!} target="_blank" rel="noreferrer">Открыть источник ↗</a>}</div>{letterNotice[c.id]&&<p role="status">{letterNotice[c.id]}</p>}</article>)}<p role="status">{copyStatus}</p></>}
       </section>}
       <footer>Job Search Agent · Локальный MVP · Отправка откликов только вручную</footer>
