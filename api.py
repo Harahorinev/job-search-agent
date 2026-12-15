@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from agent import connect, store
 from mail_adapter import hh_id, extract_jobs
 from ai_batch import prepare
+from sources import sync_jobicy
 
 ROOT = Path(__file__).resolve().parent
 Track = Literal["frontend", "ai", "unknown"]
@@ -173,6 +174,15 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 store(db, job, cfg)
                 count += 1
         return {"found": len(found), "added": count, "duplicates": len(found)-count}
+
+    @app.post("/api/sources/jobicy")
+    def import_jobicy():
+        cfg = config()
+        try:
+            with closing(connect(db_path)) as db:
+                return sync_jobicy(db, cfg)
+        except (OSError, ValueError, KeyError, sqlite3.Error):
+            raise HTTPException(502, "Не удалось получить вакансии Jobicy. Повторите не раньше чем через час.")
 
     @app.get("/api/stats")
     def stats():
