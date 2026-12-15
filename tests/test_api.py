@@ -2,6 +2,8 @@ import base64
 import json
 from email.message import EmailMessage
 import tempfile
+import time
+from threading import Event
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -119,3 +121,36 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()["status"],"draft")
         self.client.post(path+"/status",json={"status":"applied","confirmed":True,"note":"Confirmed manually"})
         self.assertEqual(self.client.post(path+"/description",json={"description":"React and TypeScript, full remote position."}).status_code,409)
+
+    @patch("api.prepare")
+    def test_async_ai_task_and_conflict(self, prepare):
+        entered, release = Event(), Event()
+        result = {"queue": [], "errors": [], "assessed": 1, "cache_hits": 0}
+        def work(*args, **kwargs):
+            kwargs["progress"]({"stage":"analysis","title":"React","assessed":0,"queued":0,"errors":0,"needs_details":0})
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("test timed out")
+            return result
+        prepare.side_effect = work
+        self.assertEqual(self.client.get("/api/ai/task").json()["state"],"idle")
+        try:
+            response = self.client.post("/api/ai/task",json={"limit":2})
+            self.assertEqual(response.status_code,202)
+            self.assertTrue(entered.wait(2))
+            status = self.client.get("/api/ai/task").json()
+            self.assertEqual(status["state"],"running")
+            self.assertTrue(status["busy"])
+            self.assertEqual(status["progress"]["title"],"React")
+            self.assertEqual(self.client.post("/api/ai/task",json={}).status_code,409)
+            self.assertEqual(self.client.post("/api/ai/queue",json={}).status_code,409)
+        finally:
+            release.set()
+        for _ in range(100):
+            status = self.client.get("/api/ai/task").json()
+            if not status["busy"]:
+                break
+            time.sleep(.02)
+        self.assertEqual(status["state"],"success")
+        self.assertFalse(status["busy"])
+        self.assertEqual(self.client.get("/api/ai/queue").json()["assessed"],1)
