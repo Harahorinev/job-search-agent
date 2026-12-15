@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 
-type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;habr:boolean;wwr:boolean;habr_details:boolean;habr_details_limit:number;gmail_label:string;replies_label:string;classify_replies:boolean;prepare_reply_drafts:boolean};
+type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;habr:boolean;wwr:boolean;career_boards:boolean;habr_details:boolean;habr_details_limit:number;gmail_label:string;replies_label:string;classify_replies:boolean;prepare_reply_drafts:boolean};
 type SavedSettings={settings:Omit<Settings,"gmail_label"|"replies_label">&{gmail_label:string|null;replies_label:string|null};saved:boolean};
 type Status={active:boolean;stopping:boolean;running_cycle:boolean;next_at:number|null;error:string|null};
 type Run={id:number;started:number;finished:number|null;state:string;report:{sources?:Record<string,{added?:number;received?:number;cooldown?:boolean;errors?:{query?:string;error:string;http_status?:number;network_error?:string;detail?:string}[]}>;ai?:{assessed:number;queued:number;cache_hits:number;new_attempts?:number;needs_details?:number;remaining?:number;prefiltered?:Record<string,number>};errors?:{stage:string;error:string}[]}};
@@ -14,7 +14,7 @@ async function request<T>(path:string,body?:object):Promise<T>{
 const date=(v:number|null)=>v==null?"—":new Date(v*1000).toLocaleString("ru-RU");
 const errorText=(e:unknown)=>e instanceof Error?e.message:"Неизвестная ошибка";
 export default function SchedulerPanel(){
-  const [settings,setSettings]=useState<Settings>({interval_minutes:180,limit:0,min_score:70,per_track:3,jobicy:true,trudvsem:false,habr:false,wwr:false,habr_details:false,habr_details_limit:5,gmail_label:"",replies_label:"",classify_replies:false,prepare_reply_drafts:false});
+  const [settings,setSettings]=useState<Settings>({interval_minutes:180,limit:0,min_score:70,per_track:3,jobicy:true,trudvsem:false,habr:false,wwr:false,career_boards:false,habr_details:false,habr_details_limit:5,gmail_label:"",replies_label:"",classify_replies:false,prepare_reply_drafts:false});
   const [status,setStatus]=useState<Status|null>(null);
   const [runs,setRuns]=useState<Run[]>([]);
   const [busy,setBusy]=useState(false);
@@ -31,7 +31,7 @@ export default function SchedulerPanel(){
       try{
         const r=await request<SavedSettings>("scheduler/settings");
         if(alive){
-          setSettings({...r.settings,classify_replies:r.settings.classify_replies??false,prepare_reply_drafts:r.settings.prepare_reply_drafts??false,gmail_label:r.settings.gmail_label??"",replies_label:r.settings.replies_label??""});
+          setSettings({...r.settings,career_boards:r.settings.career_boards??false,classify_replies:r.settings.classify_replies??false,prepare_reply_drafts:r.settings.prepare_reply_drafts??false,gmail_label:r.settings.gmail_label??"",replies_label:r.settings.replies_label??""});
           setNotice(r.saved?"Сохранённые настройки загружены.":"Используются настройки по умолчанию.");
           setReady(true);
         }
@@ -61,6 +61,7 @@ export default function SchedulerPanel(){
       <label className="check"><input type="checkbox" checked={settings.habr_details} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details:e.target.checked}))}/> Хабр Карьера — полные описания (до 5 в час, требуется разрешение в локальном профиле)</label>
       {settings.habr_details&&<label>Карточек за цикл<select value={settings.habr_details_limit} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,habr_details_limit:Number(e.target.value)}))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
       <label className="check"><input type="checkbox" checked={settings.wwr} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,wwr:e.target.checked}))}/> We Work Remotely — Frontend (worldwide, RSS)</label>
+      <label className="check"><input type="checkbox" checked={settings.career_boards} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,career_boards:e.target.checked}))}/> Карьерные страницы компаний — Greenhouse / Lever / Ashby (worldwide, раз в 6 часов)</label>
       <label>Ярлык Gmail (необязательно, требуется настройка IMAP)<input value={settings.gmail_label} maxLength={80} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,gmail_label:e.target.value}))} placeholder="JobAgent"/></label>
       <label>Ярлык Gmail для ответов работодателей (отдельный)<input value={settings.replies_label} maxLength={80} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,replies_label:e.target.value}))} placeholder="JobReplies"/></label>
       <label className="check"><input type="checkbox" checked={settings.classify_replies} disabled={!ready||status?.active||busy} onChange={e=>setSettings(s=>({...s,classify_replies:e.target.checked}))}/> AI-классификация импортированных ответов (до 10 за цикл)</label>
