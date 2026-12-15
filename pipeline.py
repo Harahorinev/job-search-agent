@@ -1,5 +1,6 @@
 """Local pipeline. Scheduling is opt-in and stops with the API process."""
 import json
+import hashlib
 import time
 from contextlib import closing
 from threading import Event, Lock, Thread
@@ -43,10 +44,21 @@ def read_queue(db, config=None):
             (candidate["id"],)).fetchone()
         if job is None or job["title"] != candidate["title"] or job["url"] != candidate["url"] or job["track"] != candidate["track"] or exclusion(dict(job), config or {}):
             continue
+        if candidate.get("description_hash") and candidate["description_hash"] != hashlib.sha256((job["description"] or "").encode()).hexdigest():
+            continue
+        if not candidate.get("description_hash") and "Описание уточнено пользователем:\n" in (job["description"] or ""):
+            continue
+        if str(job["id"]).startswith("habr:") and "Описание уточнено пользователем:\n" not in (job["description"] or ""):
+            continue
         if job["letter"]:
             candidate = {**candidate,"letter":job["letter"],"letter_source":"existing"}
         active.append(candidate)
-    return {**result,"queue":active,"updated_at":row[1]}
+    needs_details = []
+    for lead in result.get("needs_details", []):
+        job = db.execute("SELECT * FROM jobs WHERE id=? AND status IN ('new','review','draft') AND NOT EXISTS (SELECT 1 FROM email_outbox WHERE job_id=jobs.id)", (lead["id"],)).fetchone()
+        if job and "Описание уточнено пользователем:\n" not in (job["description"] or "") and not exclusion(dict(job),config or {}):
+            needs_details.append(lead)
+    return {**result,"queue":active,"needs_details":needs_details,"updated_at":row[1]}
 
 
 def recent_runs(db):
@@ -87,6 +99,7 @@ def run_cycle(db, cfg, model, options):
             report["ai"]["queued"] = len(result["queue"])
             report["ai"]["prefiltered"] = result.get("prefiltered", {})
             report["ai"]["remaining"] = result.get("remaining", 0)
+            report["ai"]["needs_details"] = len(result.get("needs_details", []))
             report["ai"]["metadata_repaired"] = result.get("metadata_repaired", 0)
             if result["errors"]:
                 report["errors"].append({"stage":"ai","error":"PartialFailure"})
