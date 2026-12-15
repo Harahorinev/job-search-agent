@@ -43,3 +43,13 @@ class WWRTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT track FROM jobs").fetchone()[0],"frontend")
         self.assertTrue(sync_wwr(db,cfg)["cooldown"])
         self.assertEqual(fetch.call_count,1)
+
+    def test_category_does_not_override_nonengineering_title(self):
+        raw=fixture().replace(b"Senior React Developer",b"Senior Creative Specialist")
+        job,reason=normalize(items(raw)[0],{},datetime.now(timezone.utc))
+        self.assertIsNone(job)
+        self.assertEqual(reason,"title")
+        raw=fixture().replace(b"Senior React Developer",b"Customer Success Associate")
+        job,reason=normalize(items(raw)[0],{},datetime.now(timezone.utc))
+        self.assertIsNone(job)
+        self.assertEqual(reason,"missing_frontend_focus")
