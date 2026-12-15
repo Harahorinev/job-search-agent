@@ -83,21 +83,32 @@ export function MailImport({onImported}:{onImported:()=>void}) {
 
 type SyncResult = {source:string;cooldown:boolean;received?:number;matched:number;added:number;duplicates:number;has_more?:boolean};
 
+type SourceStatus = {state:string;attempted_at:string|null;finished_at?:string|null;next_at:string|null;cooldown:boolean;last_result:null|{received:number|null;matched:number;added:number;duplicates:number;excluded?:Record<string,number>;error?:string;http_status?:number;network_error?:string}};
+const excludedLabels:Record<string,string> = {invalid_item:"Неверная запись",title_or_id:"Неподходящая должность или ID",invalid_url:"Неверная ссылка",publication_date:"Дата публикации",expired:"Истёк срок",level:"Уровень",geography:"Регион"};
+const dateLabel=(date:string|null|undefined)=>date?new Date(date).toLocaleString("ru-RU"):"—";
+
 export function SourceSync({onImported}:{onImported:()=>void}) {
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
+  const [info,setInfo]=useState<SourceStatus|null>(null);
+  const [statusError,setStatusError]=useState("");
+  async function loadStatus(){
+    try{setInfo(await call<SourceStatus>("sources/jobicy"));setStatusError("");}
+    catch(e){setStatusError(errorText(e));}
+  }
+  useEffect(()=>{void loadStatus();const timer=setInterval(()=>void loadStatus(),30000);return ()=>clearInterval(timer);},[]);
   async function sync() {
     setBusy(true);setMessage("");
     try {
       const result=await call<SyncResult>("sources/jobicy",{});
       setMessage(result.cooldown?"Синхронизация уже запускалась в течение часа.":"Получено: "+result.received+" · Подходят по фильтрам: "+result.matched+" · Добавлено: "+result.added+" · Дубли: "+result.duplicates+(result.has_more?" · Есть дополнительные страницы, пока не загружены":""));
       onImported();
-    }catch(e){setMessage(errorText(e));}finally{setBusy(false);}
+    }catch(e){setMessage(errorText(e));}finally{setBusy(false);void loadStatus();}
   }
   return <section className="panel" style={{marginBottom:16}}>
     <h2>Автоматический поиск: Jobicy</h2>
     <p>Публичный источник международных удалённых вакансий. Импортируются свежие Frontend и AI позиции без указанного ограничения региона (Anywhere). Это не гарантирует возможность найма из конкретной страны. Зарплата сохраняется в описании в исходной валюте и периоде. Проверьте условия и актуальность перед откликом.</p>
-    <button className="primary" disabled={busy} onClick={sync}>{busy?"Получение вакансий…":"Получить вакансии"}</button>
+    <div className="detail"><strong>Последняя синхронизация</strong><p>Попытка: {dateLabel(info?.attempted_at)} · Следующий запрос: {dateLabel(info?.next_at)}</p><p>Результат: {info?.state==="success"?"Успешно":info?.state==="error"?"Ошибка":info?.state==="unknown"?"Неизвестен (старый или незавершённый запрос)":info?.state==="never"?"Ещё не запускалась":"Загрузка…"}</p>{info?.last_result&&<><p>Получено: {info.last_result.received??"—"} · Подходят: {info.last_result.matched} · Добавлено: {info.last_result.added} · Дубли: {info.last_result.duplicates}</p>{info.last_result.error&&<p role="alert">{info.last_result.error} {info.last_result.http_status??""} {info.last_result.network_error??""}</p>}{Object.entries(info.last_result.excluded??{}).map(([k,v])=><p key={k}>{excludedLabels[k]??k}: {v}</p>)}</>}{statusError&&<p role="alert">{statusError}</p>}</div><button className="secondary" onClick={()=>void loadStatus()}>Обновить статус</button> <button className="primary" disabled={busy||info?.cooldown===true} onClick={sync}>{busy?"Получение вакансий…":"Получить вакансии"}</button>
     {message&&<div className="notice" role="status">{message}</div>}
     <p>Источник: <a href="https://jobicy.com" target="_blank" rel="noreferrer">Jobicy</a>. Один запуск в час, без автоматической отправки откликов.</p>
   </section>;
