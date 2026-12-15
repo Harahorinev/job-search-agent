@@ -85,3 +85,33 @@ class HabrTests(unittest.TestCase):
         self.assertEqual(company,"Fixture company")
         with self.assertRaises(ValueError):
             extract(b"<html>not a vacancy</html>")
+
+    @patch("habr_details.time.sleep")
+    @patch("habr_details.fetch")
+    @patch("habr_details.robots")
+    def test_details_opt_in_and_cooldown(self, robots, fetch, sleep):
+        import json
+        from urllib.robotparser import RobotFileParser
+        from habr_details import sync_details, MARKER
+        db=connect(":memory:")
+        self.addCleanup(db.close)
+        cfg={"salary_target":190000,"tracks":{"frontend":{"skills":["React"],"titles":["Frontend"]}}}
+        db.execute("INSERT INTO jobs(id,title,url,description,track,score,status,letter) VALUES (?,?,?,?,?,?,?,?)",
+                   ("habr:1","Frontend React","https://career.habr.com/vacancies/1","React RSS","frontend",90,"draft","Reviewed"))
+        db.execute("INSERT INTO jobs(id,title,url,description,track,score) VALUES (?,?,?,?,?,?)",
+                   ("habr:2","Frontend React","https://career.habr.com/vacancies/2","React RSS","frontend",80))
+        db.commit()
+        with self.assertRaises(ValueError):
+            sync_details(db,cfg,1)
+        self.assertFalse(fetch.called)
+        policy=RobotFileParser()
+        policy.parse(["User-agent: *","Allow: /"])
+        robots.return_value=policy
+        fetch.return_value=('<script type="application/ld+json">'+json.dumps({"@type":"JobPosting","description":"React frontend. "*40})+'</script>').encode()
+        cfg["habr_public_details_allowed"]=True
+        self.assertEqual(sync_details(db,cfg,1)["added"],1)
+        row=db.execute("SELECT description,letter,status FROM jobs WHERE id='habr:1'").fetchone()
+        self.assertIn(MARKER,row["description"])
+        self.assertEqual((row["letter"],row["status"]),("Reviewed","draft"))
+        self.assertTrue(sync_details(db,cfg,1)["cooldown"])
+        self.assertEqual(fetch.call_count,1)
