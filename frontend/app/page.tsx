@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { JobActions, MailImport } from "./job-actions";
+import { JobActions, MailImport, SourceSync } from "./job-actions";
 
 type Job = { id: string; title: string; company: string | null; url: string | null; description: string | null; track: string; status: string; score: number; salary_from: number | null; salary_to: number | null; currency: string | null; gross: number | null; letter: string | null };
 type Stats = { total: number; groups: {track: string; status: string; count: number}[] };
@@ -25,7 +25,7 @@ const post = (body: object): RequestInit => ({method:"POST", headers:{"Content-T
 function safeUrl(raw: string | null) {
   try {
     const url = new URL(raw ?? "");
-    return url.protocol === "https:" && !url.username && !url.password && (url.hostname === "hh.ru" || url.hostname.endsWith(".hh.ru")) && /^\/vacancy\/\d+\/?$/.test(url.pathname) ? url.href : null;
+    return url.protocol === "https:" && !url.username && !url.password && (((url.hostname === "hh.ru" || url.hostname.endsWith(".hh.ru")) && /^\/vacancy\/\d+\/?$/.test(url.pathname)) || (url.hostname === "jobicy.com" && url.pathname.startsWith("/jobs/"))) ? url.href : null;
   } catch { return null; }
 }
 function salary(job: Job) {
@@ -114,7 +114,7 @@ export default function Home() {
         <button className={tab==="jobs"?"active":""} onClick={()=>setTab("jobs")}>01　Вакансии</button>
         <button className={tab==="queue"?"active":""} onClick={()=>setTab("queue")}>02　AI-очередь</button>
         <button className={tab==="add"?"active":""} onClick={()=>setTab("add")}>03　Добавить</button>
-        <button className={tab==="import"?"active":""} onClick={()=>setTab("import")}>04　Импорт EML</button>
+        <button className={tab==="import"?"active":""} onClick={()=>setTab("import")}>04　Источники</button>
       </nav>
       <div className="local"><span className={health?"dot good":"dot"}/>{health?"Backend подключён":"Нет связи с backend"}<small>{health?.model ?? "127.0.0.1:8010"}</small></div>
     </aside>
@@ -132,7 +132,7 @@ export default function Home() {
           <div className="tableWrap"><table><thead><tr><th>Вакансия / компания</th><th>Направление</th><th>Зарплата</th><th>Балл</th><th>Статус</th></tr></thead><tbody>{list.items.map(j=><tr key={j.id}><td><button className="link" onClick={()=>setDetail(j)}>{j.title}</button><small>{j.company || "Компания не указана"} · {j.id}</small></td><td>{tracks[j.track]??j.track}</td><td>{salary(j)}</td><td><span className="score">{j.score}/100</span></td><td><span className="pill">{statuses[j.status]??j.status}</span></td></tr>)}</tbody></table></div>
           <div className="pagination"><span>{page*pageSize+1}–{Math.min((page+1)*pageSize,total)} из {total}</span><div><button className="secondary" disabled={!page} onClick={()=>setPage(p=>p-1)}>Назад</button> <button className="secondary" disabled={(page+1)*pageSize>=total} onClick={()=>setPage(p=>p+1)}>Далее</button></div></div>
         </>}
-        {detail && <article className="detail"><div className="panelHead"><h2>{detail.title}</h2><button className="secondary" onClick={()=>setDetail(null)}>Закрыть</button></div><p>{detail.company || "Компания не указана"}</p><p className="preserve">{detail.description || "Описание отсутствует"}</p>{safeUrl(detail.url)&&<a href={safeUrl(detail.url)!} target="_blank" rel="noreferrer">Открыть на HH.ru ↗</a>}<JobActions key={detail.id} job={detail} onChange={j=>{setDetail(d=>d?{...d,...j}:d);setReload(n=>n+1);}}/></article>}
+        {detail && <article className="detail"><div className="panelHead"><h2>{detail.title}</h2><button className="secondary" onClick={()=>setDetail(null)}>Закрыть</button></div><p>{detail.company || "Компания не указана"}</p><p className="preserve">{detail.description || "Описание отсутствует"}</p>{safeUrl(detail.url)&&<a href={safeUrl(detail.url)!} target="_blank" rel="noreferrer">Открыть источник ↗</a>}<JobActions key={detail.id} job={detail} onChange={j=>{setDetail(d=>d?{...d,...j}:d);setReload(n=>n+1);}}/></article>}
       </section>}
       {tab==="add" && <section className="panel"><h2>Добавить или уточнить вакансию HH</h2><p>Вставьте прямую ссылку, название и описание. Статус существующей вакансии сохраняется.</p><form className="stack" onSubmit={addJob}>
         <label>Ссылка HH<input type="url" required maxLength={2048} value={form.url} onChange={e=>setForm(f=>({...f,url:e.target.value}))} placeholder="https://hh.ru/vacancy/123"/></label>
@@ -140,14 +140,14 @@ export default function Home() {
         <label>Компания<input maxLength={300} value={form.company} onChange={e=>setForm(f=>({...f,company:e.target.value}))}/></label>
         <label>Описание и требования<textarea rows={10} maxLength={30000} value={form.description} onChange={e=>setForm(f=>({...f,description:e.target.value}))}/></label>
         {formError&&<div role="alert" className="notice">{formError}</div>}<button className="primary" disabled={saving}>{saving?"Сохранение…":"Сохранить вакансию"}</button></form></section>}
-      {tab==="import" && <MailImport onImported={()=>{setReload(n=>n+1);setPage(0);}}/>}
+      {tab==="import" && <><SourceSync onImported={()=>{setReload(n=>n+1);setPage(0);}}/><MailImport onImported={()=>{setReload(n=>n+1);setPage(0);}}/></>
       {tab==="queue" && <section className="panel"><h2>Подготовить AI-очередь</h2><p>Оценка и письмо формируются локальной моделью. Отклики не отправляются.</p><form onSubmit={runBatch} className="filters batch">
         <label>Кандидатов на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.valueAsNumber}))}/></label>
         <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.valueAsNumber}))}/></label>
         <label>Писем на направление<input type="number" min={1} max={50} required value={batch.per_track} onChange={e=>setBatch(b=>({...b,per_track:e.target.valueAsNumber}))}/></label>
         <label className="check"><input type="checkbox" checked={batch.refresh} onChange={e=>setBatch(b=>({...b,refresh:e.target.checked}))}/> Обновить кеш</label><button className="primary" disabled={running}>{running?"AI обрабатывает…":"Запустить AI"}</button>
       </form>{running&&<p role="status" className="notice">Идёт обработка. Не запускайте повторно; можно перейти в другой раздел.</p>}{batchError&&<div role="alert" className="notice">{batchError}</div>}
-      {report&&<><div className="summary">Оценено: {report.assessed} · Кеш: {report.cache_hits} · В очереди: {report.queue.length} · Ошибок: {report.errors.length}</div>{report.errors.length>0&&<div className="notice">{report.errors.map((e,i)=><div key={i}>{e.id}: {e.stage} — {e.error}</div>)}</div>}{report.queue.length===0&&<p className="empty">Нет подходящих вакансий с описанием. Проверьте порог и профиль.</p>}{report.queue.map(c=><article className="candidate" key={c.id}><div className="panelHead"><div><small>{tracks[c.track]??c.track}</small><h3>{c.title}</h3></div><span className="score ai">{c.score}/100 AI</span></div><div className="findings">{[["Совпадения",c.matches],["Пробелы",c.gaps],["Неизвестно",c.unknowns]].map(([label,items])=><div key={label as string}><strong>{label as string}</strong><p>{(items as string[]).join(", ")||"—"}</p></div>)}</div><label>Письмо ({c.letter_source==="existing"?"существующий черновик":"AI-черновик"})<textarea rows={7} value={letters[c.id]??c.letter} onChange={e=>setLetters(l=>({...l,[c.id]:e.target.value}))}/></label><p className="muted">Проверьте факты и нажмите «Сохранить черновик», чтобы записать письмо в базу.</p><div className="actions"><button className="primary" disabled={letterBusy!==null} onClick={()=>saveQueueLetter(c)}>{letterBusy===c.id?"Сохранение…":"Сохранить черновик"}</button><button className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText(letters[c.id]??c.letter);setCopyStatus(c.id+": скопировано");}catch{setCopyStatus("Не удалось скопировать. Выделите текст вручную.");}}}>Копировать письмо</button>{safeUrl(c.url)&&<a href={safeUrl(c.url)!} target="_blank" rel="noreferrer">Открыть HH ↗</a>}</div>{letterNotice[c.id]&&<p role="status">{letterNotice[c.id]}</p>}</article>)}<p role="status">{copyStatus}</p></>}
+      {report&&<><div className="summary">Оценено: {report.assessed} · Кеш: {report.cache_hits} · В очереди: {report.queue.length} · Ошибок: {report.errors.length}</div>{report.errors.length>0&&<div className="notice">{report.errors.map((e,i)=><div key={i}>{e.id}: {e.stage} — {e.error}</div>)}</div>}{report.queue.length===0&&<p className="empty">Нет подходящих вакансий с описанием. Проверьте порог и профиль.</p>}{report.queue.map(c=><article className="candidate" key={c.id}><div className="panelHead"><div><small>{tracks[c.track]??c.track}</small><h3>{c.title}</h3></div><span className="score ai">{c.score}/100 AI</span></div><div className="findings">{[["Совпадения",c.matches],["Пробелы",c.gaps],["Неизвестно",c.unknowns]].map(([label,items])=><div key={label as string}><strong>{label as string}</strong><p>{(items as string[]).join(", ")||"—"}</p></div>)}</div><label>Письмо ({c.letter_source==="existing"?"существующий черновик":"AI-черновик"})<textarea rows={7} value={letters[c.id]??c.letter} onChange={e=>setLetters(l=>({...l,[c.id]:e.target.value}))}/></label><p className="muted">Проверьте факты и нажмите «Сохранить черновик», чтобы записать письмо в базу.</p><div className="actions"><button className="primary" disabled={letterBusy!==null} onClick={()=>saveQueueLetter(c)}>{letterBusy===c.id?"Сохранение…":"Сохранить черновик"}</button><button className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText(letters[c.id]??c.letter);setCopyStatus(c.id+": скопировано");}catch{setCopyStatus("Не удалось скопировать. Выделите текст вручную.");}}}>Копировать письмо</button>{safeUrl(c.url)&&<a href={safeUrl(c.url)!} target="_blank" rel="noreferrer">Открыть источник ↗</a>}</div>{letterNotice[c.id]&&<p role="status">{letterNotice[c.id]}</p>}</article>)}<p role="status">{copyStatus}</p></>}
       </section>}
       <footer>Job Search Agent · Локальный MVP · Отправка откликов только вручную</footer>
     </main>
