@@ -16,6 +16,8 @@ def exclusion(job, config):
     title = str(job.get("title") or "")
     description = str(job.get("description") or "")
     track = job.get("track")
+    if str(job.get("id") or "").startswith(("greenhouse:","lever:","ashby:")) and description.startswith("Источник ATS: вакансия отсутствует в последней полной выдаче."):
+        return "not_in_current_board"
     if JUNIOR.search(title) and not MIXED_LEVEL.search(title):
         return "junior"
     if OFF_TRACK.search(title) or NON_ENGINEERING.search(title):
