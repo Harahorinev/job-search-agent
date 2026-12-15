@@ -23,6 +23,7 @@ from pipeline import Scheduler, save_queue, read_queue, recent_runs, load_settin
 from local_env import load_mail_env
 import tracker
 import reply_ai
+import reply_drafts
 import application_pack as packs
 from analytics import report as analytics_report
 
@@ -49,6 +50,7 @@ class SchedulerInput(BatchRequest):
     gmail_label: str | None = Field(default=None, max_length=80)
     replies_label: str | None = Field(default=None, max_length=80)
     classify_replies: bool = False
+    prepare_reply_drafts: bool = False
     once: bool = False
 
 
@@ -72,6 +74,16 @@ class StatusInput(BaseModel):
     status: Status
     note: str = Field(default="", max_length=2000)
     confirmed: bool = False
+
+
+class ReplyDraftInput(BaseModel):
+    language: Literal["ru","en"] = "ru"
+    context: str = Field(default="",max_length=2000)
+
+
+class ReplyDraftSave(BaseModel):
+    language: Literal["ru","en"] = "ru"
+    body: str = Field(min_length=1,max_length=4000)
 
 
 class ReplyResolution(BaseModel):
@@ -429,7 +441,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     @app.get("/api/tracker")
     def tracker_status():
         with closing(connect(db_path)) as db:
-            return {"applications": tracker.applications(db), "replies": tracker.replies(db)}
+            return {"applications": tracker.applications(db), "replies": tracker.replies(db), "reviewed_drafts": reply_drafts.reviewed(db)}
 
     @app.post("/api/tracker/import")
     def import_reply(data: MailInput):
@@ -439,6 +451,31 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 return tracker.import_reply(db, raw)
         except (ValueError, binascii.Error, LookupError, TypeError):
             raise HTTPException(422, "Не удалось прочитать письмо")
+
+    @app.post("/api/tracker/replies/{ident}/draft")
+    def generate_reply_draft(ident: str, data: ReplyDraftInput):
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409,"Дождитесь окончания AI-анализа или планировщика")
+        try:
+            with closing(connect(db_path)) as db:
+                draft,hit=reply_drafts.generate(db,ident,model,data.language,data.context)
+                return {"draft":draft,"cache_hit":hit}
+        except LookupError:
+            raise HTTPException(404,"Письмо не найдено")
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        finally:
+            batch_lock.release()
+
+    @app.post("/api/tracker/replies/{ident}/draft/save")
+    def save_reply_draft(ident: str,data: ReplyDraftSave):
+        try:
+            with closing(connect(db_path)) as db:
+                return {"draft":reply_drafts.save(db,ident,data.language,data.body)}
+        except LookupError:
+            raise HTTPException(404,"Письмо не найдено")
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
 
     @app.post("/api/tracker/replies/{ident}/classify")
     def classify_reply(ident: str):
