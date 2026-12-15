@@ -73,3 +73,15 @@ class HabrTests(unittest.TestCase):
         self.assertEqual(tuple(db.execute("SELECT title,track,salary_from,salary_to,status,letter FROM jobs").fetchone()),
                          ("Frontend разработчик","frontend",200000,300000,"draft","reviewed"))
         self.assertEqual(repair_imported(db,cfg),0)
+
+    def test_public_details_parser(self):
+        import json
+        from habr_details import extract
+        description = "<p>" + ("React and TypeScript. Build user interfaces. " * 15) + "</p>"
+        document = {"@graph":[{"@type":"JobPosting","description":description,"hiringOrganization":{"name":"Fixture company"}}]}
+        raw = ('<script type="application/ld+json">'+json.dumps(document)+'</script>').encode()
+        text,company=extract(raw)
+        self.assertIn("React and TypeScript",text)
+        self.assertEqual(company,"Fixture company")
+        with self.assertRaises(ValueError):
+            extract(b"<html>not a vacancy</html>")
