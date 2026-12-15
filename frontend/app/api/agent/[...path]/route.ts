@@ -19,7 +19,7 @@ async function proxy(request: NextRequest, context: Context) {
   const allowed = isPost
     ? ["jobs", "ai/queue", "import/mail", "sources/jobicy"].includes(route) ||
       (jobPath && path.length === 3 && ["letter", "status"].includes(path[2]))
-    : ["health", "jobs", "stats"].includes(route) ||
+    : ["health", "jobs", "stats", "sources/jobicy"].includes(route) ||
       (jobPath && (path.length === 2 || (path.length === 3 && path[2] === "history")));
   if (!allowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
   let body: string | undefined;
