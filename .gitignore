@@ -12,3 +12,6 @@ config.local.json
 *.sqlite3
 *.sqlite3-*
 config.local.json
+.DS_Store
+.idea
+.idea/workspace.xml
