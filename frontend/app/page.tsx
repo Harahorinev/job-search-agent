@@ -1,0 +1,139 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+
+type Job = { id: string; title: string; company: string | null; url: string | null; description: string | null; track: string; status: string; score: number; salary_from: number | null; salary_to: number | null; currency: string | null; gross: number | null; letter: string | null };
+type Stats = { total: number; groups: {track: string; status: string; count: number}[] };
+type Health = {status: string; model: string; profile_configured: boolean};
+type Candidate = {id: string; title: string; url: string; track: string; score: number; matches: string[]; gaps: string[]; unknowns: string[]; letter: string; letter_source: string};
+type Report = {queue: Candidate[]; errors: {id: string; stage: string; error: string}[]; assessed: number; cache_hits: number};
+type List = {items: Job[]; total: number};
+const tracks: Record<string,string> = {frontend:"Frontend", ai:"AI Engineer", unknown:"Не определено"};
+const statuses: Record<string,string> = {new:"Новая",review:"На проверке",draft:"Черновик",applied:"Отклик",rejected:"Отказ",interview:"Собеседование",offer:"Оффер",skipped:"Пропущена"};
+const pageSize = 20;
+const number = new Intl.NumberFormat("ru-RU");
+const errorText = (e: unknown) => e instanceof Error ? e.message : "Неизвестная ошибка";
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch("/api/agent/" + path, {...init, cache:"no-store"});
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail ?? data));
+  return data as T;
+}
+const post = (body: object): RequestInit => ({method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+function safeUrl(raw: string | null) {
+  try {
+    const url = new URL(raw ?? "");
+    return url.protocol === "https:" && !url.username && !url.password && (url.hostname === "hh.ru" || url.hostname.endsWith(".hh.ru")) && /^\/vacancy\/\d+\/?$/.test(url.pathname) ? url.href : null;
+  } catch { return null; }
+}
+function salary(job: Job) {
+  const parts = [job.salary_from, job.salary_to];
+  if (parts.every(v => v == null)) return "Не указана";
+  const value = parts[0] != null && parts[1] != null ? parts.map(v => number.format(v!)).join("–") : parts[0] != null ? "от " + number.format(parts[0]) : "до " + number.format(parts[1]!);
+  return value + " " + (job.currency === "RUR" ? "₽" : job.currency ?? "") + (job.gross === 1 ? " до налога" : job.gross === 0 ? " на руки" : "");
+}
+
+export default function Home() {
+  const [tab,setTab] = useState<"jobs"|"queue"|"add">("jobs");
+  const [health,setHealth] = useState<Health|null>(null);
+  const [stats,setStats] = useState<Stats|null>(null);
+  const [list,setList] = useState<List|null>(null);
+  const [track,setTrack] = useState("");
+  const [status,setStatus] = useState("");
+  const [page,setPage] = useState(0);
+  const [reload,setReload] = useState(0);
+  const [loading,setLoading] = useState(true);
+  const [error,setError] = useState("");
+  const [detail,setDetail] = useState<Job|null>(null);
+  const [form,setForm] = useState({url:"",title:"",company:"",description:""});
+  const [saving,setSaving] = useState(false);
+  const [formError,setFormError] = useState("");
+  const [batch,setBatch] = useState({limit:5,min_score:70,per_track:3,refresh:false});
+  const [report,setReport] = useState<Report|null>(null);
+  const [running,setRunning] = useState(false);
+  const [batchError,setBatchError] = useState("");
+  const [letters,setLetters] = useState<Record<string,string>>({});
+  const [copyStatus,setCopyStatus] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const init = {signal:controller.signal};
+    Promise.all([api<Health>("health",init),api<Stats>("stats",init)])
+      .then(([h,s]) => {setHealth(h);setStats(s);})
+      .catch(() => {if (!controller.signal.aborted) {setHealth(null);setStats(null);}});
+    return () => controller.abort();
+  },[reload]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);setError("");setList(null);
+    const query = new URLSearchParams({limit:String(pageSize),offset:String(page*pageSize)});
+    if (track) query.set("track",track);
+    if (status) query.set("status",status);
+    api<List>("jobs?"+query,{signal:controller.signal})
+      .then(setList)
+      .catch(e => {if (!controller.signal.aborted) setError(errorText(e));})
+      .finally(() => {if (!controller.signal.aborted) setLoading(false);});
+    return () => controller.abort();
+  },[track,status,page,reload]);
+
+  async function addJob(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();setSaving(true);setFormError("");
+    try {
+      await api<Job>("jobs",post({url:form.url.trim(),title:form.title.trim(),...(form.company.trim()?{company:form.company.trim()}:{}),...(form.description.trim()?{description:form.description.trim()}: {})}));
+      setForm({url:"",title:"",company:"",description:""});setTrack("");setStatus("");setPage(0);setReload(n=>n+1);setTab("jobs");
+    } catch (e) {setFormError(errorText(e));} finally {setSaving(false);}
+  }
+  async function runBatch(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();setRunning(true);setBatchError("");setReport(null);setLetters({});setCopyStatus("");
+    try {setReport(await api<Report>("ai/queue",post(batch)));}
+    catch(e) {setBatchError(errorText(e));}
+    finally {setRunning(false);}
+  }
+  const count = (values: string[]) => stats?.groups.filter(g=>values.includes(g.status)).reduce((sum,g)=>sum+g.count,0);
+  const total = list?.total ?? 0;
+  return <div className="shell">
+    <aside className="sidebar">
+      <div className="brand"><span className="logo">JA</span><div>Job Search<small>Локальный агент</small></div></div>
+      <nav aria-label="Разделы">
+        <button className={tab==="jobs"?"active":""} onClick={()=>setTab("jobs")}>01　Вакансии</button>
+        <button className={tab==="queue"?"active":""} onClick={()=>setTab("queue")}>02　AI-очередь</button>
+        <button className={tab==="add"?"active":""} onClick={()=>setTab("add")}>03　Добавить</button>
+      </nav>
+      <div className="local"><span className={health?"dot good":"dot"}/>{health?"Backend подключён":"Нет связи с backend"}<small>{health?.model ?? "127.0.0.1:8000"}</small></div>
+    </aside>
+    <main>
+      <header><div><div className="eyebrow">Рабочее пространство / Поиск работы</div><h1>{tab==="jobs"?"Вакансии":tab==="queue"?"AI-очередь":"Новая вакансия"}</h1><p>Оценивайте предложения и готовьте отклики локально.</p></div><button className="secondary" onClick={()=>setReload(n=>n+1)}>Обновить</button></header>
+      {health && !health.profile_configured && <div role="alert" className="notice">Не найден config.local.json. Настройте профиль перед AI-анализом.</div>}
+      <section className="metrics" aria-label="Статистика">
+        {[["Всего",stats?.total],["В работе",count(["new","review","draft"])],["Отклик / далее",count(["applied","rejected","interview","offer"])],["Собеседования",count(["interview"])]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value ?? "—"}</strong></div>)}
+      </section>
+      {tab==="jobs" && <section className="panel">
+        <div className="panelHead"><div><h2>База вакансий</h2><p>Исходный алгоритмический балл, не оценка AI.</p></div><button className="primary" onClick={()=>setTab("add")}>+ Добавить вакансию</button></div>
+        <div className="filters"><label>Направление<select value={track} onChange={e=>{setTrack(e.target.value);setPage(0);}}><option value="">Все</option>{Object.entries(tracks).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Статус<select value={status} onChange={e=>{setStatus(e.target.value);setPage(0);}}><option value="">Все</option>{Object.entries(statuses).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label></div>
+        {error && <div role="alert" className="notice">{error}</div>}
+        {loading ? <p className="empty">Загрузка…</p> : list && list.items.length===0 ? <p className="empty">Вакансий не найдено. Добавьте новую или измените фильтры.</p> : list && <>
+          <div className="tableWrap"><table><thead><tr><th>Вакансия / компания</th><th>Направление</th><th>Зарплата</th><th>Балл</th><th>Статус</th></tr></thead><tbody>{list.items.map(j=><tr key={j.id}><td><button className="link" onClick={()=>setDetail(j)}>{j.title}</button><small>{j.company || "Компания не указана"} · {j.id}</small></td><td>{tracks[j.track]??j.track}</td><td>{salary(j)}</td><td><span className="score">{j.score}/100</span></td><td><span className="pill">{statuses[j.status]??j.status}</span></td></tr>)}</tbody></table></div>
+          <div className="pagination"><span>{page*pageSize+1}–{Math.min((page+1)*pageSize,total)} из {total}</span><div><button className="secondary" disabled={!page} onClick={()=>setPage(p=>p-1)}>Назад</button> <button className="secondary" disabled={(page+1)*pageSize>=total} onClick={()=>setPage(p=>p+1)}>Далее</button></div></div>
+        </>}
+        {detail && <article className="detail"><div className="panelHead"><h2>{detail.title}</h2><button className="secondary" onClick={()=>setDetail(null)}>Закрыть</button></div><p>{detail.company || "Компания не указана"}</p><p className="preserve">{detail.description || "Описание отсутствует"}</p>{safeUrl(detail.url)&&<a href={safeUrl(detail.url)!} target="_blank" rel="noreferrer">Открыть на HH.ru ↗</a>}{detail.letter&&<><h3>Сохранённое письмо</h3><p className="preserve">{detail.letter}</p></>}</article>}
+      </section>}
+      {tab==="add" && <section className="panel"><h2>Добавить или уточнить вакансию HH</h2><p>Вставьте прямую ссылку, название и описание. Статус существующей вакансии сохраняется.</p><form className="stack" onSubmit={addJob}>
+        <label>Ссылка HH<input type="url" required maxLength={2048} value={form.url} onChange={e=>setForm(f=>({...f,url:e.target.value}))} placeholder="https://hh.ru/vacancy/123"/></label>
+        <label>Название<input required maxLength={300} value={form.title} onChange={e=>setForm(f=>({...f,title:e.target.value}))}/></label>
+        <label>Компания<input maxLength={300} value={form.company} onChange={e=>setForm(f=>({...f,company:e.target.value}))}/></label>
+        <label>Описание и требования<textarea rows={10} maxLength={30000} value={form.description} onChange={e=>setForm(f=>({...f,description:e.target.value}))}/></label>
+        {formError&&<div role="alert" className="notice">{formError}</div>}<button className="primary" disabled={saving}>{saving?"Сохранение…":"Сохранить вакансию"}</button></form></section>}
+      {tab==="queue" && <section className="panel"><h2>Подготовить AI-очередь</h2><p>Оценка и письмо формируются локальной моделью. Отклики не отправляются.</p><form onSubmit={runBatch} className="filters batch">
+        <label>Кандидатов на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.valueAsNumber}))}/></label>
+        <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.valueAsNumber}))}/></label>
+        <label>Писем на направление<input type="number" min={1} max={50} required value={batch.per_track} onChange={e=>setBatch(b=>({...b,per_track:e.target.valueAsNumber}))}/></label>
+        <label className="check"><input type="checkbox" checked={batch.refresh} onChange={e=>setBatch(b=>({...b,refresh:e.target.checked}))}/> Обновить кеш</label><button className="primary" disabled={running}>{running?"AI обрабатывает…":"Запустить AI"}</button>
+      </form>{running&&<p role="status" className="notice">Идёт обработка. Не запускайте повторно; можно перейти в другой раздел.</p>}{batchError&&<div role="alert" className="notice">{batchError}</div>}
+      {report&&<><div className="summary">Оценено: {report.assessed} · Кеш: {report.cache_hits} · В очереди: {report.queue.length} · Ошибок: {report.errors.length}</div>{report.errors.length>0&&<div className="notice">{report.errors.map((e,i)=><div key={i}>{e.id}: {e.stage} — {e.error}</div>)}</div>}{report.queue.length===0&&<p className="empty">Нет подходящих вакансий с описанием. Проверьте порог и профиль.</p>}{report.queue.map(c=><article className="candidate" key={c.id}><div className="panelHead"><div><small>{tracks[c.track]??c.track}</small><h3>{c.title}</h3></div><span className="score ai">{c.score}/100 AI</span></div><div className="findings">{[["Совпадения",c.matches],["Пробелы",c.gaps],["Неизвестно",c.unknowns]].map(([label,items])=><div key={label as string}><strong>{label as string}</strong><p>{(items as string[]).join(", ")||"—"}</p></div>)}</div><label>Письмо ({c.letter_source==="existing"?"существующий черновик":"AI-черновик"})<textarea rows={7} value={letters[c.id]??c.letter} onChange={e=>setLetters(l=>({...l,[c.id]:e.target.value}))}/></label><p className="muted">Изменения только в этой вкладке, не сохраняются в базе. Проверьте факты.</p><div className="actions"><button className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText(letters[c.id]??c.letter);setCopyStatus(c.id+": скопировано");}catch{setCopyStatus("Не удалось скопировать. Выделите текст вручную.");}}}>Копировать письмо</button>{safeUrl(c.url)&&<a href={safeUrl(c.url)!} target="_blank" rel="noreferrer">Открыть HH ↗</a>}</div></article>)}<p role="status">{copyStatus}</p></>}
+      </section>}
+      <footer>Job Search Agent · Локальный MVP · Отправка откликов только вручную</footer>
+    </main>
+  </div>;
+}
