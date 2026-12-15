@@ -104,7 +104,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     @app.get("/api/ai/queue")
     def saved_queue():
         with closing(connect(db_path)) as db:
-            return read_queue(db)
+            return read_queue(db, config() if config_path.is_file() else {})
 
     @app.get("/api/health")
     def health():
