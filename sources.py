@@ -4,6 +4,7 @@ import imaplib
 import sqlite3
 import sys
 import json
+import re
 import time
 from datetime import datetime, timezone, timedelta
 from html.parser import HTMLParser
@@ -56,7 +57,10 @@ def plain(value):
 
 def parse_date(value):
     try:
-        date = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        text = str(value).replace("Z", "+00:00")
+        # Python 3.10 requires a colon in the UTC offset; the feed uses +0300.
+        text = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", text)
+        date = datetime.fromisoformat(text)
         return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
