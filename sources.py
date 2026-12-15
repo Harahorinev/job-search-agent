@@ -198,7 +198,7 @@ def sync_jobicy(db, config):
 
 def sync_gmail(db, config, label, limit=100):
     """Import selected notifications; do not mark messages read or infer outcomes."""
-    report = {"source":"HH/Gmail","messages":0,"added":0,"duplicates":0}
+    report = {"source":"HH/getmatch/Gmail","messages":0,"added":0,"duplicates":0}
     for raw in read_gmail(label, limit):
         jobs = extract_jobs(raw)
         with db:
