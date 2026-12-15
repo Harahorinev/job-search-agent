@@ -19,7 +19,8 @@ from agent import connect, store
 from mail_adapter import vacancy_ref, extract_jobs
 from ai_batch import prepare
 from sources import sync_jobicy, jobicy_status
-from pipeline import Scheduler, save_queue, read_queue, recent_runs
+from pipeline import Scheduler, save_queue, read_queue, recent_runs, load_settings, save_settings
+from local_env import load_mail_env
 import tracker
 import application_pack as packs
 from analytics import report as analytics_report
@@ -95,6 +96,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     db_path = Path(db_path or os.environ.get("JOB_AGENT_DB", ROOT / "jobs.sqlite3"))
     config_path = Path(config_path or os.environ.get("JOB_AGENT_CONFIG", ROOT / "config.local.json"))
     batch_lock = Lock()
+    scheduler_settings_lock = Lock()
     task_lock = Lock()
     task_stop = Event()
     task = {"id": None, "state": "idle", "progress": None, "error": None,
@@ -133,6 +135,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
 
     @asynccontextmanager
     async def lifespan(app):
+        load_mail_env(config_path.parent / ".env")
         yield
         scheduler.stop()
 
@@ -143,15 +146,48 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     def scheduler_status():
         return scheduler.status()
 
-    @app.post("/api/scheduler/start")
-    def scheduler_start(data: SchedulerInput):
+    def validated_options(data):
+        import re
         cfg = config()
         if data.habr_details and cfg.get("habr_public_details_allowed") is not True:
             raise HTTPException(422, "Загрузка карточек Хабра не разрешена в config.local.json")
-        if data.replies_label and data.replies_label.strip().casefold() == (data.gmail_label or "").strip().casefold():
+        options = data.model_dump(exclude={"once","refresh"})
+        for key in ("gmail_label","replies_label"):
+            value = (options[key] or "").strip()
+            if value and not re.fullmatch(r"[A-Za-z0-9_ /-]{1,80}",value):
+                raise HTTPException(422,"Используйте имя ярлыка латиницей")
+            options[key] = value or None
+        if options["replies_label"] and options["replies_label"].casefold() == (options["gmail_label"] or "").casefold():
             raise HTTPException(422, "Используйте разные ярлыки для вакансий и ответов")
-        if not scheduler.start(data.model_dump(exclude={"once","refresh"}), once=data.once):
-            raise HTTPException(409, "Планировщик уже запущен")
+        return options
+
+    @app.get("/api/scheduler/settings")
+    def scheduler_settings():
+        with closing(connect(db_path)) as db:
+            saved = load_settings(db)
+        default = SchedulerInput(limit=0,per_track=3).model_dump(exclude={"once","refresh"})
+        return {"settings":saved if saved is not None else default,"saved":saved is not None}
+
+    @app.post("/api/scheduler/settings")
+    def scheduler_save(data: SchedulerInput):
+        options = validated_options(data)
+        with scheduler_settings_lock:
+            if scheduler.status()["active"]:
+                raise HTTPException(409,"Остановите планировщик перед изменением настроек")
+            with closing(connect(db_path)) as db:
+                save_settings(db,options)
+        return {"settings":options,"saved":True}
+
+    @app.post("/api/scheduler/start")
+    def scheduler_start(data: SchedulerInput):
+        options = validated_options(data)
+        with scheduler_settings_lock:
+            if scheduler.status()["active"]:
+                raise HTTPException(409, "Планировщик уже запущен")
+            with closing(connect(db_path)) as db:
+                save_settings(db,options)
+            if not scheduler.start(options, once=data.once):
+                raise HTTPException(409, "Планировщик уже запущен")
         return scheduler.status()
 
     @app.post("/api/scheduler/stop")
