@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from agent import connect
-from habr_source import items, normalize, sync_habr
+from habr_source import items, normalize, sync_habr, title_metadata, repair_imported
 
 
 FIXTURE = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -52,3 +52,24 @@ class HabrTests(unittest.TestCase):
         self.assertTrue(sync_habr(db,config)["cooldown"])
         self.assertEqual(fetch.call_count,6)
         self.assertEqual(db.execute("SELECT count(*) FROM jobs").fetchone()[0],1)
+
+    def test_title_salary_and_track_repair(self):
+        for raw, expected in [
+            ("Требуется «Frontend разработчик» (Москва, от 200 000 до 300 000 ₽)", (200000,300000)),
+            ("Требуется «AI инженерия, LLM» (Москва, до 100 000 ₽)", (None,100000)),
+            ("Требуется «AI-Native Go Engineer» (Москва, от 450 000 ₽)", (450000,None)),
+            ("Требуется «Frontend» (250 000 ₽)", (250000,250000)),
+        ]:
+            title, pay = title_metadata(raw)
+            self.assertNotIn("Требуется",title)
+            self.assertEqual((pay["salary_from"],pay["salary_to"]),expected)
+        db=connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("INSERT INTO jobs(id,title,description,track,score,status,letter) VALUES (?,?,?,?,?,?,?)",
+                   ("habr:1","Требуется «Frontend разработчик» (Москва, от 200 000 до 300 000 ₽)","Python LLM","ai",99,"draft","reviewed"))
+        db.commit()
+        cfg={"salary_target":190000,"tracks":{"frontend":{"skills":["React"],"titles":["Frontend"]},"ai":{"skills":["Python","LLM"],"titles":["AI"]}}}
+        self.assertEqual(repair_imported(db,cfg),1)
+        self.assertEqual(tuple(db.execute("SELECT title,track,salary_from,salary_to,status,letter FROM jobs").fetchone()),
+                         ("Frontend разработчик","frontend",200000,300000,"draft","reviewed"))
+        self.assertEqual(repair_imported(db,cfg),0)
