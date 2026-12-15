@@ -92,6 +92,9 @@ def run_cycle(db, cfg, model, options):
         if options.get("trudvsem"):
             from trudvsem_source import sync_trudvsem
             step("trudvsem",lambda:sync_trudvsem(db,cfg))
+        if options.get("habr_details"):
+            from habr_details import sync_details
+            step("habr_details",lambda:sync_details(db,cfg,options.get("habr_details_limit",5)))
         try:
             result = prepare(db,cfg,model,options["limit"],options["min_score"],options["per_track"],False)
             save_queue(db,result)
