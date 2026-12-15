@@ -1,18 +1,20 @@
 """Official public Jobicy feed. One pass per hour; no automatic applications."""
 import argparse
 import json
-import re
 import time
 from datetime import datetime, timezone, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from urllib.request import Request, urlopen
 from contextlib import closing
 
 from agent import connect, store, terms
 
-ENDPOINT = "https://jobicy.com/api/jobs?count=100&geo=anywhere&industry=engineering"
+ENDPOINT = "https://jobicy.com/api/jobs?" + urlencode({
+    "count":100, "geo":"anywhere", "industry":"engineering,data-science",
+    "tag":"frontend,front-end,react,typescript,ai engineer,llm,machine learning,rag",
+})
 TITLE_TERMS = {
     "frontend": ["frontend", "front-end", "front end", "react", "react native", "next.js", "typescript"],
     "ai": ["ai engineer", "ai developer", "llm", "machine learning", "ml engineer", "rag", "applied ai", "generative ai"],
@@ -75,6 +77,8 @@ def normalize(item, config, now):
     if not published or published > now or published < now - timedelta(days=min(7, max(1, int(config.get("period_days", 7))))):
         return None
     if expiry and expiry <= now:
+        return None
+    if item.get("jobLevelSlugs") and not set(item["jobLevelSlugs"]).intersection({"senior","midweight","director"}):
         return None
     geo = str(item.get("jobGeo", ""))
     if geo.strip().lower() != "anywhere":
