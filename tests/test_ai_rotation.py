@@ -72,3 +72,17 @@ class AIRotationTests(unittest.TestCase):
         profile["skill_levels"]={"Rust":"advanced"}
         with self.assertRaises(ValueError):
             analysis_payload(job,profile,"test")
+
+    @patch("ai_batch.request_json")
+    def test_near_matches_are_visible_without_letters(self, ask):
+        from pipeline import save_queue, read_queue
+        ask.return_value={"score":68,"matches":["React"],"gaps":["Vue"],"unknowns":[]}
+        result=prepare(self.db,self.cfg,"test",limit=0,min_score=70)
+        self.assertEqual(result["queue"],[])
+        self.assertEqual(ask.call_count,3)
+        save_queue(self.db,result)
+        self.assertEqual(len(read_queue(self.db,self.cfg)["near_matches"]),3)
+        self.db.execute("UPDATE jobs SET status='applied' WHERE id='hh:0'")
+        self.db.execute("UPDATE jobs SET description='Different' WHERE id='hh:1'")
+        self.db.commit()
+        self.assertEqual([a["id"] for a in read_queue(self.db,self.cfg)["near_matches"]],["hh:2"])
