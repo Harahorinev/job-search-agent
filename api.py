@@ -21,6 +21,7 @@ from ai_batch import prepare
 from sources import sync_jobicy, jobicy_status
 from pipeline import Scheduler, save_queue, read_queue, recent_runs
 import tracker
+from analytics import report as analytics_report
 
 ROOT = Path(__file__).resolve().parent
 Track = Literal["frontend", "ai", "unknown"]
@@ -75,6 +76,7 @@ class ReplyResolution(BaseModel):
     note: str = Field(default="", max_length=2000)
     confirmed: bool = False
     dismiss: bool = False
+    reason: str | None = Field(default=None, max_length=40)
 
 
 class MailInput(BaseModel):
@@ -318,6 +320,13 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
         except (OSError, ValueError, KeyError, sqlite3.Error):
             raise HTTPException(502, "Не удалось получить вакансии Jobicy. Повторите не раньше чем через час.")
 
+    @app.get("/api/tracker/analytics")
+    def tracker_analytics(days: int = Query(0)):
+        if days not in (0, 7, 30, 90):
+            raise HTTPException(422, "Choose 0, 7, 30 or 90 days")
+        with closing(connect(db_path)) as db:
+            return analytics_report(db, days)
+
     @app.get("/api/tracker")
     def tracker_status():
         with closing(connect(db_path)) as db:
@@ -336,7 +345,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     def resolve_reply(ident: str, data: ReplyResolution):
         try:
             with closing(connect(db_path)) as db:
-                tracker.resolve(db, ident, data.job_id, data.status, data.note, data.confirmed, data.dismiss)
+                tracker.resolve(db, ident, data.job_id, data.status, data.note, data.confirmed, data.dismiss, data.reason)
         except LookupError:
             raise HTTPException(404, "Письмо не найдено")
         except ValueError as exc:
