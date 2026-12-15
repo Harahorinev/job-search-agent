@@ -86,6 +86,8 @@ def run_cycle(db, cfg, model, options):
             report["ai"] = {k:result[k] for k in ("assessed","cache_hits","errors")}
             report["ai"]["queued"] = len(result["queue"])
             report["ai"]["prefiltered"] = result.get("prefiltered", {})
+            report["ai"]["remaining"] = result.get("remaining", 0)
+            report["ai"]["metadata_repaired"] = result.get("metadata_repaired", 0)
             if result["errors"]:
                 report["errors"].append({"stage":"ai","error":"PartialFailure"})
         except Exception as exc:
