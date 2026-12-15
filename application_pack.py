@@ -16,7 +16,10 @@ def language(job):
 
 
 def catalog(config, root, job):
-    base = (Path(root)/"resumes.local").resolve()
+    expected = Path(root).resolve()/"resumes.local"
+    base = expected.resolve()
+    if base != expected:
+        raise ValueError("resumes.local must not be a symbolic link")
     entries = config.get("resumes", [])
     if not isinstance(entries,list):
         raise ValueError("resumes must be a list")
