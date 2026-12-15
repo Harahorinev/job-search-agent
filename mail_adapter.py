@@ -87,6 +87,9 @@ def extract_jobs(raw):
 
 
 def credentials():
+    # Explicit environment variables take precedence; never execute .env as shell code.
+    from local_env import load_mail_env
+    load_mail_env(Path(__file__).resolve().parent / '.env')
     user = os.environ.get('GMAIL_USER', '').strip()
     password = os.environ.get('GMAIL_APP_PASSWORD', '').replace(' ', '')
     if not user or not password:
