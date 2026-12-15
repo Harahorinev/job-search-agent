@@ -63,3 +63,32 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Дата обновления: 2026-12-07",job["description"])
         self.assertIn("Гибридный график",job["description"])
         self.assertIsNone(normalize(record,now-timedelta(days=7),now))
+
+    @patch("pipeline.prepare")
+    @patch("habr_details.sync_details")
+    def test_details_before_ai_and_independent_from_rss(self, details, prepare):
+        order = []
+        def enrich(*args):
+            order.append("details")
+            self.assertEqual(args[2], 2)
+            return {"received": 1, "added": 1, "errors": []}
+        def assess(*args):
+            order.append("ai")
+            return self.report
+        details.side_effect = enrich
+        prepare.side_effect = assess
+        report = run_cycle(self.db, {"habr_public_details_allowed": True}, "test",
+                           {"habr_details": True, "habr_details_limit": 2, "limit": 5, "min_score": 70, "per_track": 3})
+        self.assertEqual(order, ["details", "ai"])
+        self.assertEqual(report["sources"]["habr_details"]["added"], 1)
+        self.assertEqual(report["ai"]["queued"], 1)
+
+    @patch("pipeline.prepare")
+    @patch("habr_details.sync_details")
+    def test_details_failure_does_not_stop_ai(self, details, prepare):
+        details.return_value = {"added": 0, "errors": [{"error": "RobotsDenied"}]}
+        prepare.return_value = self.report
+        report = run_cycle(self.db, {}, "test", {"habr_details": True, "limit": 5, "min_score": 70, "per_track": 3})
+        self.assertEqual(report["errors"][0]["stage"], "habr_details")
+        self.assertEqual(report["ai"]["queued"], 1)
+        self.assertEqual(recent_runs(self.db)[0]["state"], "partial")
