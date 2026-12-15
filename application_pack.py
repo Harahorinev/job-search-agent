@@ -41,12 +41,30 @@ def catalog(config, root, job):
         track, lang = entry.get("track"), entry.get("language")
         if track not in ("frontend","ai") or lang not in ("ru","en"):
             raise ValueError("Resume track and language must be configured")
-        available = path.is_file() and 0 < path.stat().st_size <= MAX_PDF
+        available = False
+        error = None
+        if not path.is_file():
+            error = "missing"
+        elif not 0 < path.stat().st_size <= MAX_PDF:
+            error = "size"
+        else:
+            with path.open("rb") as stream:
+                available = stream.read(5) == b"%PDF-"
+            if not available:
+                error = "pdf_header"
         result.append({"id":ident,"label":str(entry.get("label") or ident)[:120],
-                       "filename":name,"track":track,"language":lang,"available":available,
+                       "filename":name,"track":track,"language":lang,"available":available,"error":error,
                        "recommended":available and track==job["track"] and lang==language(job),
                        "_path":path})
     return result
+
+
+def inventory(config, root):
+    rows = catalog(config,root,{"id":"inventory:0","track":"unknown"})
+    versions = [{"track":t,"language":lang,"available":any(r["available"] and r["track"]==t and r["language"]==lang for r in rows)}
+                for t in ("frontend","ai") for lang in ("ru","en")]
+    return {"resumes":[{k:v for k,v in r.items() if k not in ("_path","recommended")} for r in rows],
+            "versions":versions,"all_four_available":all(v["available"] for v in versions)}
 
 
 def eligible_job(db, job_id):
