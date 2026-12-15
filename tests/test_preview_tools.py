@@ -48,6 +48,9 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(req.full_url, "http://127.0.0.1:11434/api/chat")
         body = json.loads(req.data)
         self.assertFalse(body["stream"])
+        self.assertFalse(body["think"])
+        self.assertEqual(body["options"]["num_ctx"], 8192)
+        self.assertEqual(body["options"]["num_predict"], 2048)
         self.assertEqual(body["model"], "example")
 
 
