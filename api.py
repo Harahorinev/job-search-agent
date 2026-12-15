@@ -4,7 +4,7 @@ import binascii
 import json
 import os
 import sqlite3
-from contextlib import closing
+from contextlib import closing, asynccontextmanager
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -16,6 +16,7 @@ from agent import connect, store
 from mail_adapter import hh_id, extract_jobs
 from ai_batch import prepare
 from sources import sync_jobicy, jobicy_status
+from pipeline import Scheduler, save_queue, read_queue, recent_runs
 
 ROOT = Path(__file__).resolve().parent
 Track = Literal["frontend", "ai", "unknown"]
@@ -27,6 +28,14 @@ class BatchRequest(BaseModel):
     min_score: int = Field(default=70, ge=0, le=100)
     per_track: int = Field(default=10, ge=1, le=50)
     refresh: bool = False
+
+
+class SchedulerInput(BatchRequest):
+    interval_minutes: int = Field(default=180, ge=60, le=1440)
+    jobicy: bool = True
+    trudvsem: bool = False
+    gmail_label: str | None = Field(default=None, max_length=80)
+    once: bool = False
 
 
 class VacancyInput(BaseModel):
@@ -53,8 +62,6 @@ class MailInput(BaseModel):
 def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     db_path = Path(db_path or os.environ.get("JOB_AGENT_DB", ROOT / "jobs.sqlite3"))
     config_path = Path(config_path or os.environ.get("JOB_AGENT_CONFIG", ROOT / "config.local.json"))
-    app = FastAPI(title="Job Search Agent", version="0.3.0")
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     batch_lock = Lock()
 
     def config():
@@ -62,6 +69,42 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             return json.loads(config_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raise HTTPException(503, "Configure config.local.json first")
+
+    scheduler = Scheduler(db_path, config, model, batch_lock)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        scheduler.stop()
+
+    app = FastAPI(title="Job Search Agent", version="0.4.0", lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+    @app.get("/api/scheduler")
+    def scheduler_status():
+        return scheduler.status()
+
+    @app.post("/api/scheduler/start")
+    def scheduler_start(data: SchedulerInput):
+        config()
+        if not scheduler.start(data.model_dump(exclude={"once","refresh"}), once=data.once):
+            raise HTTPException(409, "Планировщик уже запущен")
+        return scheduler.status()
+
+    @app.post("/api/scheduler/stop")
+    def scheduler_stop():
+        scheduler.stop()
+        return scheduler.status()
+
+    @app.get("/api/scheduler/runs")
+    def scheduler_runs():
+        with closing(connect(db_path)) as db:
+            return recent_runs(db)
+
+    @app.get("/api/ai/queue")
+    def saved_queue():
+        with closing(connect(db_path)) as db:
+            return read_queue(db)
 
     @app.get("/api/health")
     def health():
@@ -202,7 +245,9 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             raise HTTPException(409, "AI processing already running")
         try:
             with closing(connect(db_path)) as db:
-                return prepare(db, cfg, model, data.limit, data.min_score, data.per_track, data.refresh)
+                result = prepare(db, cfg, model, data.limit, data.min_score, data.per_track, data.refresh)
+                save_queue(db, result)
+                return result
         except (ValueError, KeyError, TypeError, sqlite3.Error):
             raise HTTPException(500, "AI queue failed; check local configuration and database")
         finally:
