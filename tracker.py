@@ -7,6 +7,7 @@ from email.utils import parseaddr
 from mail_adapter import extract_jobs, read_gmail
 
 TRACKED = ("applied", "rejected", "interview", "offer")
+REASONS = ("experience", "skills", "salary", "location", "language", "position_closed", "other", "not_stated")
 
 
 def ensure(db):
@@ -15,6 +16,10 @@ def ensure(db):
         excerpt TEXT NOT NULL, suggested_job_id TEXT, received_at TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'pending', job_id TEXT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS reply_review_events (
+        reply_id TEXT PRIMARY KEY, history_id INTEGER NOT NULL, reason TEXT,
+        reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )""")
     db.commit()
 
@@ -75,7 +80,7 @@ def sync_replies(db,label,limit=30):
     return report
 
 
-def resolve(db, ident, job_id, status, note, confirmed, dismiss=False):
+def resolve(db, ident, job_id, status, note, confirmed, dismiss=False, reason=None):
     ensure(db)
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -92,6 +97,9 @@ def resolve(db, ident, job_id, status, note, confirmed, dismiss=False):
         job=db.execute("SELECT status FROM jobs WHERE id=?",(job_id,)).fetchone()
         if job is None or job["status"] not in TRACKED:
             raise ValueError("Only confirmed applications can be linked")
+        if reason is not None and (status != "rejected" or reason not in REASONS):
+            raise ValueError("Invalid rejection reason")
         db.execute("UPDATE jobs SET status=? WHERE id=?",(status,job_id))
-        db.execute("INSERT INTO history(job_id,status,note) VALUES (?,?,?)",(job_id,status,note.strip()))
+        event = db.execute("INSERT INTO history(job_id,status,note) VALUES (?,?,?)",(job_id,status,note.strip()))
+        db.execute("INSERT INTO reply_review_events(reply_id,history_id,reason) VALUES (?,?,?)", (ident,event.lastrowid,reason))
         db.execute("UPDATE reply_inbox SET state='reviewed',job_id=? WHERE id=?",(job_id,ident))
