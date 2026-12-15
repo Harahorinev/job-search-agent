@@ -19,9 +19,10 @@ async function proxy(request: NextRequest, context: Context) {
   const allowed = isPost
     ? ["jobs", "ai/queue", "ai/task", "import/mail", "tracker/import", "sources/jobicy", "scheduler/start", "scheduler/stop"].includes(route) ||
       (path.length === 3 && path[0] === "tracker" && path[1] === "replies" && /^[a-f0-9]{64}$/.test(path[2])) ||
-      (jobPath && path.length === 3 && ["letter", "status", "description"].includes(path[2]))
+      (jobPath && path.length === 3 && ["letter", "status", "description"].includes(path[2])) ||
+      (jobPath && path.length === 4 && path[2] === "package" && path[3] === "send")
     : ["tracker", "tracker/analytics", "health", "jobs", "stats", "sources/jobicy", "ai/queue", "ai/task", "scheduler", "scheduler/runs"].includes(route) ||
-      (jobPath && (path.length === 2 || (path.length === 3 && path[2] === "history")));
+      (jobPath && (path.length === 2 || (path.length === 3 && ["history","package"].includes(path[2])) || (path.length === 4 && path[2] === "package" && path[3] === "download")));
   if (!allowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
   let body: string | undefined;
   if (isPost) {
@@ -41,8 +42,11 @@ async function proxy(request: NextRequest, context: Context) {
       method: request.method, body,
       headers: isPost ? { "Content-Type": "application/json" } : {},
       cache: "no-store", redirect: "error",
-      signal: AbortSignal.timeout(route === "ai/queue" ? 600000 : route === "sources/jobicy" ? 45000 : 15000),
+      signal: AbortSignal.timeout(route.endsWith("/package/send") ? 120000 : route === "ai/queue" ? 600000 : route === "sources/jobicy" ? 45000 : 15000),
     });
+    if (!isPost && route.endsWith("/package/download") && response.ok) {
+      return new NextResponse(await response.arrayBuffer(),{status:response.status,headers:{"Content-Type":"application/zip","Content-Disposition":"attachment; filename=application.zip","Cache-Control":"no-store"}});
+    }
     return new NextResponse(await response.text(), {
       status: response.status,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
