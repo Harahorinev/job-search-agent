@@ -66,7 +66,7 @@ def preview(db,config,root):
             reason="score"
         elif entry.get("description_hash")!=h:
             reason="stale"
-        elif job["id"].startswith(("hh:","getmatch:")):
+        elif job["id"].startswith(("hh:","getmatch:","greenhouse:","lever:","ashby:")):
             # These job boards use their own application flows. Do not bypass them.
             reason="platform_only"
         elif not (job["company"] or "").strip():
