@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
 from agent import connect
-from sources import normalize, sync_jobicy
+from sources import normalize, sync_jobicy, sync_gmail
 from ollama_preview import letter_payload, validate_letter
 
 
@@ -49,6 +49,18 @@ class SourceTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(sync_jobicy(self.db,self.cfg)["duplicates"],2)
         self.assertEqual(tuple(self.db.execute("SELECT status,letter FROM jobs").fetchone()),("applied","Reviewed"))
+
+    @patch("sources.read_gmail")
+    def test_gmail_import_preserves_status(self, read):
+        from email.message import EmailMessage
+        msg = EmailMessage()
+        msg.set_content("https://hh.ru/vacancy/999")
+        read.return_value = [msg.as_bytes()]
+        self.assertEqual(sync_gmail(self.db,self.cfg,"JobAgent")["added"],1)
+        self.db.execute("UPDATE jobs SET status='applied' WHERE id='hh:999'")
+        self.db.commit()
+        self.assertEqual(sync_gmail(self.db,self.cfg,"JobAgent")["duplicates"],1)
+        self.assertEqual(self.db.execute("SELECT status FROM jobs WHERE id='hh:999'").fetchone()[0],"applied")
 
     def test_english_letter(self):
         job = normalize(self.item, self.cfg, self.now)
