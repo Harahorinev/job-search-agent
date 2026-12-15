@@ -154,3 +154,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status["state"],"success")
         self.assertFalse(status["busy"])
         self.assertEqual(self.client.get("/api/ai/queue").json()["assessed"],1)
+
+    def test_scheduler_details_requires_permission(self):
+        response = self.client.post("/api/scheduler/start", json={"habr_details": True, "once": True})
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse(self.client.get("/api/scheduler").json()["active"])
+
+    def test_scheduler_details_limit(self):
+        response = self.client.post("/api/scheduler/start", json={"habr_details": True, "habr_details_limit": 6})
+        self.assertEqual(response.status_code, 422)
