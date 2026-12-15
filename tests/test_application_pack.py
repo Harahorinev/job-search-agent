@@ -70,3 +70,20 @@ class ApplicationPackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             send_pack(*args)
         self.assertEqual(deliver.call_count,1)
+
+    def test_inventory_all_four_and_invalid_pdf(self):
+        from application_pack import inventory
+        for track,lang in (("frontend","en"),("ai","ru"),("ai","en")):
+            ident=track+"-"+lang
+            name=ident+".pdf"
+            (self.root/"resumes.local"/name).write_bytes(b"%PDF-1.4 fixture only")
+            self.cfg["resumes"].append({"id":ident,"file":name,"track":track,"language":lang})
+        self.assertTrue(inventory(self.cfg,self.root)["all_four_available"])
+        (self.root/"resumes.local"/"ai-en.pdf").write_bytes(b"not PDF")
+        result=inventory(self.cfg,self.root)
+        self.assertFalse(result["all_four_available"])
+        self.assertEqual(next(r for r in result["resumes"] if r["id"]=="ai-en")["error"],"pdf_header")
+        self.assertNotIn("_path",result["resumes"][0])
+        self.cfg["resumes"].append(self.cfg["resumes"][0])
+        with self.assertRaises(ValueError):
+            inventory(self.cfg,self.root)
