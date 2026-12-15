@@ -3,7 +3,7 @@ import {useEffect,useState} from "react";
 
 type Settings={interval_minutes:number;limit:number;min_score:number;per_track:number;jobicy:boolean;trudvsem:boolean;gmail_label:string};
 type Status={active:boolean;stopping:boolean;running_cycle:boolean;next_at:number|null;error:string|null};
-type Run={id:number;started:number;finished:number|null;state:string;report:{sources?:Record<string,{added?:number;received?:number;cooldown?:boolean;errors?:{query?:string;error:string;http_status?:number;network_error?:string;detail?:string}[]}>;ai?:{assessed:number;queued:number;cache_hits:number};errors?:{stage:string;error:string}[]}};
+type Run={id:number;started:number;finished:number|null;state:string;report:{sources?:Record<string,{added?:number;received?:number;cooldown?:boolean;errors?:{query?:string;error:string;http_status?:number;network_error?:string;detail?:string}[]}>;ai?:{assessed:number;queued:number;cache_hits:number;prefiltered?:Record<string,number>};errors?:{stage:string;error:string}[]}};
 async function request<T>(path:string,body?:object):Promise<T>{
   const res=await fetch("/api/agent/"+path,{cache:"no-store",...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
   const data=await res.json();
@@ -41,6 +41,6 @@ export default function SchedulerPanel(){
     {error&&<p role="alert" className="notice">{error}</p>}
     <h3 style={{marginTop:24}}>Журнал последних 20 циклов</h3>
     {runs.length===0&&<p>Запусков пока нет.</p>}
-    {runs.map(r=><article className="detail" key={r.id}><strong>#{r.id} · {r.state==="success"?"Успешно":r.state==="partial"?"С ошибками":"Начат (при перезапуске мог быть прерван)"}</strong><small>{date(r.started)} — {date(r.finished)}</small>{Object.entries(r.report.sources??{}).map(([name,s])=><div key={name}><p>{name}: {s.cooldown?"Интервал ещё не закончился":"Добавлено "+(s.added??"—")+", получено "+(s.received??"—")}</p>{s.errors?.map((e,i)=><p key={i} role="alert">{e.query??name}: {e.error} {e.http_status??""} {e.network_error??""} {e.detail??""}</p>)}</div>)}{r.report.ai&&<p>AI: оценено {r.report.ai.assessed}, в очереди {r.report.ai.queued}, кеш {r.report.ai.cache_hits}</p>}{r.report.errors?.map((e,i)=><p key={i} role="alert">{e.stage}: {e.error}</p>)}</article>)}
+    {runs.map(r=><article className="detail" key={r.id}><strong>#{r.id} · {r.state==="success"?"Успешно":r.state==="partial"?"С ошибками":"Начат (при перезапуске мог быть прерван)"}</strong><small>{date(r.started)} — {date(r.finished)}</small>{Object.entries(r.report.sources??{}).map(([name,s])=><div key={name}><p>{name}: {s.cooldown?"Интервал ещё не закончился":"Добавлено "+(s.added??"—")+", получено "+(s.received??"—")}</p>{s.errors?.map((e,i)=><p key={i} role="alert">{e.query??name}: {e.error} {e.http_status??""} {e.network_error??""} {e.detail??""}</p>)}</div>)}{r.report.ai&&<p>AI: оценено {r.report.ai.assessed}, в очереди {r.report.ai.queued}, кеш {r.report.ai.cache_hits}, исключено до AI: {Object.values(r.report.ai.prefiltered??{}).reduce((a,b)=>a+b,0)}</p>}{r.report.errors?.map((e,i)=><p key={i} role="alert">{e.stage}: {e.error}</p>)}</article>)}
   </section>;
 }
