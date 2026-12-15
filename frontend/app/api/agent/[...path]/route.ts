@@ -31,7 +31,7 @@ async function proxy(request: NextRequest, context: Context) {
       return NextResponse.json({ detail: "Request too large" }, { status: 413 });
     }
   }
-  const target = new URL("http://127.0.0.1:8000/api/" + path.map(encodeURIComponent).join("/"));
+  const target = new URL("http://127.0.0.1:8010/api/" + path.map(encodeURIComponent).join("/"));
   target.search = request.nextUrl.search;
   try {
     const response = await fetch(target, {
