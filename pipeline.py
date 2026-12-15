@@ -136,6 +136,9 @@ def run_cycle(db, cfg, model, options, stop_requested=None):
         if options.get("wwr"):
             from wwr_source import sync_wwr
             step("wwr",lambda:sync_wwr(db,cfg))
+        if options.get("career_boards"):
+            from career_boards import sync_career_boards
+            step("career_boards",lambda:sync_career_boards(db,cfg,stop_requested))
         if options.get("habr_details"):
             from habr_details import sync_details
             step("habr_details",lambda:sync_details(db,cfg,options.get("habr_details_limit",5)))
