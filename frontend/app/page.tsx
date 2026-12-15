@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { JobActions, MailImport, SourceSync } from "./job-actions";
 import SchedulerPanel from "./scheduler";
 import TrackerPanel from "./tracker";
+import OutgoingPanel from "./outgoing";
 import ApplicationPack from "./application-pack";
 import ResumeInventory from "./resume-inventory";
 
@@ -68,7 +69,7 @@ function DescriptionEditor({id,onSaved,title}:{id:string;onSaved:()=>void;title?
 }
 
 export default function Home() {
-  const [tab,setTab] = useState<"jobs"|"queue"|"add"|"import"|"scheduler"|"tracker">("jobs");
+  const [tab,setTab] = useState<"jobs"|"queue"|"add"|"import"|"scheduler"|"tracker"|"outgoing">("jobs");
   const [health,setHealth] = useState<Health|null>(null);
   const [stats,setStats] = useState<Stats|null>(null);
   const [list,setList] = useState<List|null>(null);
@@ -183,17 +184,19 @@ export default function Home() {
         <button className={tab==="import"?"active":""} onClick={()=>setTab("import")}>04　Источники</button>
         <button className={tab==="scheduler"?"active":""} onClick={()=>setTab("scheduler")}>05　Планировщик</button>
         <button className={tab==="tracker"?"active":""} onClick={()=>setTab("tracker")}>06　Отклики</button>
+        <button className={tab==="outgoing"?"active":""} onClick={()=>setTab("outgoing")}>07　Рассылка</button>
       </nav>
       <div className="local"><span className={health?"dot good":"dot"}/>{health?"Backend подключён":"Нет связи с backend"}<small>{health?.model ?? "127.0.0.1:8010"}</small></div>
     </aside>
     <main>
-      <header><div><div className="eyebrow">Рабочее пространство / Поиск работы</div><h1>{tab==="jobs"?"Вакансии":tab==="queue"?"AI-очередь":tab==="import"?"Импорт вакансий":tab==="scheduler"?"Планировщик":tab==="tracker"?"Отклики и ответы":"Новая вакансия"}</h1><p>Оценивайте предложения и готовьте отклики локально.</p></div><button className="secondary" onClick={()=>setReload(n=>n+1)}>Обновить</button></header>
+      <header><div><div className="eyebrow">Рабочее пространство / Поиск работы</div><h1>{tab==="jobs"?"Вакансии":tab==="queue"?"AI-очередь":tab==="import"?"Импорт вакансий":tab==="scheduler"?"Планировщик":tab==="tracker"?"Отклики и ответы":tab==="outgoing"?"Рассылка резюме":"Новая вакансия"}</h1><p>Оценивайте предложения и готовьте отклики локально.</p></div><button className="secondary" onClick={()=>setReload(n=>n+1)}>Обновить</button></header>
       {health && !health.profile_configured && <div role="alert" className="notice">Не найден config.local.json. Настройте профиль перед AI-анализом.</div>}
       <section className="metrics" aria-label="Статистика">
         {[["Всего",stats?.total],["В работе",count(["new","review","draft"])],["Отклик / далее",count(["applied","rejected","interview","offer"])],["Собеседования",count(["interview"])]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value ?? "—"}</strong></div>)}
       </section>
       {tab==="import" && <ResumeInventory revision={reload}/>}
       {tab==="tracker" && <TrackerPanel revision={reload} onChange={()=>setReload(n=>n+1)}/>}
+      {tab==="outgoing" && <OutgoingPanel revision={reload} onChange={()=>setReload(n=>n+1)}/>}
       {tab==="jobs" && <section className="panel">
         <div className="panelHead"><div><h2>База вакансий</h2><p>Исходный алгоритмический балл, не оценка AI.</p></div><button className="primary" onClick={()=>setTab("add")}>+ Добавить вакансию</button></div>
         <div className="filters"><label>Направление<select value={track} onChange={e=>{setTrack(e.target.value);setPage(0);}}><option value="">Все</option>{Object.entries(tracks).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Статус<select value={status} onChange={e=>{setStatus(e.target.value);setPage(0);}}><option value="">Все</option>{Object.entries(statuses).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label></div>
