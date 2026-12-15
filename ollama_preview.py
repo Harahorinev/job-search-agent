@@ -33,7 +33,7 @@ def payload(job, profile, model):
     if not (profile.get("verified_skills") or profile.get("verified_summary")):
         raise ValueError("Заполните проверенный профиль в config.local.json")
     data = {
-        "vacancy": {k: job.get(k) for k in ("title", "company", "description", "salary_from", "salary_to", "currency")},
+        "vacancy": {k: job.get(k) for k in ("title", "company", "description", "salary_from", "salary_to", "currency", "track")},
         "verified_profile": {k: profile.get(k) for k in ("verified_skills", "verified_summary")},
     }
     return {
@@ -96,7 +96,9 @@ def analysis_payload(job, profile, model):
         "Оцени главные обязанности, а не случайные совпадения технологий. "
         "Не засчитывай Git, английский или любой другой навык по косвенным признакам. "
         "Не считай желательные требования обязательными. Если основная роль не соответствует "
-        "целевому направлению, score не выше 40. Не оценивай шанс найма."
+        "целевому направлению, score не выше 40. Не оценивай шанс найма. "
+        "Учитывай track: frontend — React/web/mobile frontend; ai — прикладная AI/ML-инженерия. "
+        "Если описание короткое, не выдумывай обязанности: отмечай неизвестные требования."
     )
     return body
 
