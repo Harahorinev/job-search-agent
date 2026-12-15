@@ -75,7 +75,7 @@ export function MailImport({onImported}:{onImported:()=>void}) {
       onImported();
     }catch(e){setMessage(errorText(e));}finally{setBusy(false);}
   }
-  return <section className="panel"><h2>Импорт уведомления HH</h2><p>Загрузите скачанное из почты письмо .eml. Извлекаются только прямые ссылки на вакансии HH; описания, зарплаты и актуальность нужно проверить отдельно. Письмо не сохраняется в базе целиком.</p>
+  return <section className="panel"><h2>Импорт уведомления HH / getmatch</h2><p>Загрузите скачанное из почты письмо .eml. Извлекаются только прямые ссылки на вакансии HH и getmatch; описания, зарплаты и актуальность нужно проверить отдельно. Письмо не сохраняется в базе целиком.</p>
     <form className="stack" onSubmit={submit}><label>Файл EML<input type="file" accept=".eml,message/rfc822" required onChange={e=>setFile(e.target.files?.[0]??null)}/></label>
     <button className="primary" disabled={busy||!file}>{busy?"Импорт…":"Импортировать вакансии"}</button></form>{message&&<div className="notice" role="status">{message}</div>}
   </section>;
