@@ -32,7 +32,7 @@ def terms(text, skills):
 
 def score_job(job, config):
     title = job['title']
-    if title.startswith('HH #') and not job.get('description'):
+    if title.startswith(('HH #','getmatch #')):
         return 0, 'unknown', []
     text = title+' '+(job.get('description') or '')
     candidates = []
