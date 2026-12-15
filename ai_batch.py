@@ -29,7 +29,7 @@ def cached(db, body, kind, validator, refresh=False):
     return result, False
 
 
-def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=False):
+def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=False, progress=None):
     db.execute("""CREATE TABLE IF NOT EXISTS ai_cache (
         cache_key TEXT PRIMARY KEY, kind TEXT NOT NULL, result TEXT NOT NULL,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -39,6 +39,12 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
     repaired = repair_imported(db, config)
     report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {},
               "assessments": [], "remaining": 0, "metadata_repaired": repaired, "needs_details": []}
+    def notify(stage, job=None):
+        if progress is not None:
+            progress({"stage":stage,"title":job["title"] if job else None,
+                      "assessed":report["assessed"],"queued":len(report["queue"]),
+                      "errors":len(report["errors"]),"needs_details":len(report["needs_details"])})
+    notify("selecting")
     db.row_factory = sqlite3.Row
     for track, profile in config["tracks"].items():
         rows = db.execute(
@@ -64,6 +70,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
                 report["remaining"] += 1
                 continue
             attempted += 1
+            notify("analysis", job)
             try:
                 result, hit = cached(db, analysis_payload(job, profile, model),
                                      "analysis", validate_analysis, refresh)
@@ -76,12 +83,14 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
                     ranked.append((job, result))
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 report["errors"].append({"id": job["id"], "stage": "analysis", "error": type(exc).__name__})
+        notify("ranking")
         ranked.sort(key=lambda pair: (-pair[1]["score"], pair[0]["id"]))
         for job, result in ranked[:per_track]:
             # Keep the existing human-reviewed draft untouched.
             letter = job.get("letter") or ""
             source = "existing" if letter.strip() else "ai"
             if source == "ai":
+                notify("letter", job)
                 try:
                     letter, hit = cached(db, letter_payload(job, profile, model, result),
                                          "letter", lambda raw: validate_grounded_letter(raw, job, profile, result), refresh)
@@ -95,6 +104,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
             report["queue"].append({"id": job["id"], "title": job["title"], "url": job["url"],
                                     "track": track, **result, "letter": letter, "letter_source": source,
                                     "description_hash": hashlib.sha256(job["description"].encode()).hexdigest()})
+    notify("saving")
     return report
 
 
