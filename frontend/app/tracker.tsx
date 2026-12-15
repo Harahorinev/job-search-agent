@@ -3,7 +3,10 @@ import {useEffect,useState,type FormEvent} from "react";
 import AnalyticsPanel,{reasonLabels} from "./analytics";
 
 type Application={id:string;title:string;company:string|null;url:string|null;track:string;status:string;applied_at:string|null;last_event_at:string|null;last_note:string|null};
-type Reply={id:string;subject:string;sender:string;excerpt:string;received_at:string;suggested_job_id:string|null};
+type Classification={kind:string;evidence:string;summary:string;next_action:string;suggested_status:string|null};
+const kinds:Record<string,string>={interview:"Приглашение на собеседование",rejection:"Отказ",test_task:"Тестовое задание",question:"Уточняющие вопросы",offer:"Оффер",acknowledgment:"Подтверждение получения",other:"Другое",unclear:"Неоднозначный ответ"};
+const matchLabels:Record<string,string>={thread:"Совпадение ID отправленного письма",vacancy_link:"Прямая ссылка на вакансию",title_company:"Совпадение названия и компании (предположение)",conflict:"Противоречивые совпадения — проверьте вручную"};
+type Reply={id:string;subject:string;sender:string;excerpt:string;received_at:string;suggested_job_id:string|null;classification?:Classification|null;match_basis?:string|null};
 type Data={applications:Application[];replies:Reply[]};
 const labels:Record<string,string>={applied:"Отклик отправлен / ответ без решения",rejected:"Отказ",interview:"Собеседование",offer:"Оффер"};
 async function request<T>(path:string,body?:object,signal?:AbortSignal):Promise<T>{
@@ -21,6 +24,15 @@ function Review({reply,applications,onSaved}:{reply:Reply;applications:Applicati
   const [confirmed,setConfirmed]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [localClassification,setLocalClassification]=useState<Classification|null>(null);
+  const classification=reply.classification??localClassification;
+  async function classify(){
+    setBusy(true);setError("");
+    try{
+      const r=await request<{classification:Classification}>("tracker/replies/"+reply.id+"/classify",{});
+      setLocalClassification(r.classification);
+    }catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
   async function save(dismiss=false){
     setBusy(true);setError("");
     try{await request("tracker/replies/"+reply.id,dismiss?{dismiss:true}:{job_id:job,status,note,confirmed,...(status==="rejected"?{reason}:{})});onSaved();}
@@ -28,6 +40,8 @@ function Review({reply,applications,onSaved}:{reply:Reply;applications:Applicati
   }
   return <article className="detail"><strong>{reply.subject}</strong><small>{reply.sender||"Отправитель неизвестен"} · {reply.received_at||"Дата неизвестна"}</small>
     <p className="preserve">{reply.excerpt||"Текстовая часть отсутствует — проверьте оригинал письма."}</p>
+    {reply.match_basis&&matchLabels[reply.match_basis]&&<p className="muted">{matchLabels[reply.match_basis]}. Связь требует проверки.</p>}
+    {classification?<div className="detail"><strong>AI-подсказка: {kinds[classification.kind]??classification.kind}</strong><p>{classification.summary}</p>{classification.evidence&&<p>Цитата: «{classification.evidence}»</p>}<p>Следующее действие: {classification.next_action}</p><small>Проверьте оригинал: модель может ошибаться, особенно если письмо обрезано.</small>{classification.suggested_status&&<div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setStatus(classification.suggested_status!);setReason("not_stated");setConfirmed(false);}}>Использовать предложенный статус</button></div>}</div>:<button type="button" className="secondary" disabled={busy} onClick={()=>void classify()}>{busy?"Обработка…":"Классифицировать локальным AI"}</button>}
     <form className="stack" onSubmit={(e)=>{e.preventDefault();void save();}}>
       <label>Подтверждённый отклик<select required value={job} onChange={e=>{setJob(e.target.value);setStatus("");setReason("not_stated");setConfirmed(false);}}><option value="">Выберите вакансию</option>{applications.map(a=><option key={a.id} value={a.id}>{a.company||"Компания неизвестна"} — {a.title} ({a.id})</option>)}</select></label>
       <label>Статус после ответа<select required value={status} onChange={e=>{setStatus(e.target.value);setReason("not_stated");setConfirmed(false);}}><option value="">Выберите статус</option>{Object.entries(labels).map(([v,l])=><option value={v} key={v}>{l}</option>)}</select></label>
