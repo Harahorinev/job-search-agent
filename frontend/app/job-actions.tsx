@@ -80,3 +80,25 @@ export function MailImport({onImported}:{onImported:()=>void}) {
     <button className="primary" disabled={busy||!file}>{busy?"Импорт…":"Импортировать вакансии"}</button></form>{message&&<div className="notice" role="status">{message}</div>}
   </section>;
 }
+
+type SyncResult = {source:string;cooldown:boolean;received?:number;matched:number;added:number;duplicates:number;has_more?:boolean};
+
+export function SourceSync({onImported}:{onImported:()=>void}) {
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  async function sync() {
+    setBusy(true);setMessage("");
+    try {
+      const result=await call<SyncResult>("sources/jobicy",{});
+      setMessage(result.cooldown?"Синхронизация уже запускалась в течение часа.":"Получено: "+result.received+" · Подходят по фильтрам: "+result.matched+" · Добавлено: "+result.added+" · Дубли: "+result.duplicates+(result.has_more?" · Есть дополнительные страницы, пока не загружены":""));
+      onImported();
+    }catch(e){setMessage(errorText(e));}finally{setBusy(false);}
+  }
+  return <section className="panel" style={{marginBottom:16}}>
+    <h2>Автоматический поиск: Jobicy</h2>
+    <p>Публичный источник международных удалённых вакансий. Импортируются свежие Frontend и AI позиции без указанного ограничения региона (Anywhere). Это не гарантирует возможность найма из конкретной страны. Зарплата сохраняется в описании в исходной валюте и периоде. Проверьте условия и актуальность перед откликом.</p>
+    <button className="primary" disabled={busy} onClick={sync}>{busy?"Получение вакансий…":"Получить вакансии"}</button>
+    {message&&<div className="notice" role="status">{message}</div>}
+    <p>Источник: <a href="https://jobicy.com" target="_blank" rel="noreferrer">Jobicy</a>. Один запуск в час, без автоматической отправки откликов.</p>
+  </section>;
+}
