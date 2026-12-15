@@ -60,3 +60,21 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(result["queue"][0]["letter"], "Manual draft")
         self.assertEqual(result["queue"][0]["letter_source"], "existing")
         self.assertEqual(request.call_count, 2)
+
+    @patch("ai_batch.request_json")
+    def test_unverified_skill_uses_safe_template(self, request):
+        self.db.execute("UPDATE jobs SET description='React developer; Vite' WHERE id='good'")
+        def answer(body):
+            import json
+            if "letter" in body["format"]["properties"]:
+                data = json.loads(body["messages"][1]["content"])
+                self.assertEqual(data["assessment"]["gaps"], ["Vite"])
+                return {"letter":"Здравствуйте! Я уверенно владею Vite и React и готов работать."}
+            score = 30 if "Other requirements" in body["messages"][1]["content"] else 95
+            return {"score":score,"matches":["React"],"gaps":["Vite"],"unknowns":[]}
+        request.side_effect = answer
+        result = prepare(self.db,self.cfg,"test")
+        self.assertEqual(result["queue"][0]["letter_source"],"template")
+        self.assertNotIn("Vite",result["queue"][0]["letter"])
+        self.assertIn("React",result["queue"][0]["letter"])
+        self.assertEqual(result["errors"],[])
