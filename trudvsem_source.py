@@ -8,14 +8,15 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 from agent import store
-from sources import plain, parse_date, TITLE_TERMS
+from sources import plain, parse_date
 
 BASE = "https://opendata.trudvsem.ru/api/v1/vacancies"
 QUERIES = ("React", "Frontend", "фронтенд", "React Native", "AI Engineer", "LLM", "машинное обучение", "RAG")
 
 
-def fetch_page(query, since):
-    params = urlencode({"text":query,"limit":100,"offset":0,"modifiedFrom":since})
+def fetch_page(query):
+    # Use the simple search shape verified against the live API; filter dates locally.
+    params = urlencode({"text":query,"limit":100})
     req = Request(BASE+"?"+params,headers={"Accept":"application/json","User-Agent":"PersonalJobSearchAgent/0.4"})
     with urlopen(req, timeout=20) as res:
         raw = res.read(10_000_001)
@@ -42,8 +43,10 @@ def normalize(record, since, now):
     # Search queries may match descriptions; keep only recognizable technical roles.
     if not re.search(r"react|front.?end|фронтенд|typescript|next\.js|\bai\b|\bllm\b|\bml\b|\brag\b|machine learning|машинн.*обучен|искусственн.*интеллект|разработчик|инженер",title,re.I):
         return None
-    date = parse_date(v.get("creation-date"))
-    if not date or date < since or date > now:
+    created = parse_date(v.get("creation-date"))
+    modified = parse_date(v.get("date_modify"))
+    recent = modified or created
+    if not recent or recent < since or recent > now:
         return None
     url = str(v.get("vac_url") or "")
     try:
@@ -60,12 +63,14 @@ def normalize(record, since, now):
     region = region.get("name","") if isinstance(region,dict) else str(region)
     details = [
         "Источник: портал «Работа России», trudvsem.ru, открытые данные Роструда",
-        "Дата публикации: "+date.isoformat(),
+        "Дата создания: "+(created.date().isoformat() if created else "не указана"),
+        "Дата обновления: "+(modified.isoformat() if modified else "не указана"),
         "Регион: "+plain(region),
         "График: "+plain(v.get("schedule")),
         "Занятость: "+plain(v.get("employment")),
         "Зарплата по источнику: "+plain(v.get("salary")),
         plain(v.get("duty")),plain(v.get("requirements")),plain(v.get("qualification")),
+        plain((v.get("term") or {}).get("text")) if isinstance(v.get("term"),dict) else "",
     ]
     def amount(key):
         try:
@@ -73,11 +78,11 @@ def normalize(record, since, now):
             return n if n>0 else None
         except (ValueError,TypeError):
             return None
-    currency=str(v.get("currency") or "").upper()
+    currency=str(v.get("currency") or "").strip().strip("«»").strip().upper()
     return dict(id="trudvsem:"+ident,title=title,company=plain(company.get("name"))[:300],
                 url=url,description="\n".join(details)[:28000],
                 salary_from=amount("salary_min"),salary_to=amount("salary_max"),
-                currency="RUR" if currency in ("RUB","RUR") else currency or None,gross=None)
+                currency="RUR" if currency in ("RUB","RUR","РУБ.","РУБ","₽") else currency or None,gross=None)
 
 
 def sync_trudvsem(db,config):
@@ -91,12 +96,12 @@ def sync_trudvsem(db,config):
             return {"cooldown":True,"added":0,"duplicates":0,"received":0}
         db.execute("INSERT INTO source_runs VALUES ('trudvsem',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted",(now,))
     current=datetime.now(timezone.utc)
-    since=current-timedelta(days=max(1,min(30,int(config.get("period_days",7)))))
+    since=current-timedelta(days=max(1,min(30,int(config.get("trudvsem_period_days",30)))))
     report={"cooldown":False,"received":0,"added":0,"duplicates":0,"excluded":0,"errors":[]}
     seen=set()
     for query in QUERIES:
         try:
-            page=fetch_page(query,since.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            page=fetch_page(query)
         except (OSError,ValueError,TypeError,KeyError) as exc:
             error = {"query":query,"error":type(exc).__name__}
             if isinstance(exc, HTTPError):
