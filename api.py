@@ -34,6 +34,7 @@ class SchedulerInput(BatchRequest):
     interval_minutes: int = Field(default=180, ge=60, le=1440)
     jobicy: bool = True
     trudvsem: bool = False
+    habr: bool = False
     gmail_label: str | None = Field(default=None, max_length=80)
     once: bool = False
 
