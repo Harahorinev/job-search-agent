@@ -17,7 +17,7 @@ from ollama_preview import NoRedirect
 from sources import plain, ensure_source_tables, parse_date
 
 PREFIXES=("greenhouse:","lever:","ashby:")
-CLOSED="Источник ATS: вакансия отсутствует в последней полной выдаче."
+CLOSED="Источник ATS: вакансия не входит в последнюю полную подходящую выдачу."
 COOLDOWN=6*3600
 DEFAULT_BOARDS=[
     {"provider":"greenhouse","board":"canonical","company":"Canonical"},
@@ -85,6 +85,10 @@ def fetch_board(board):
         if not isinstance(data,dict) or not isinstance(data.get("jobs"),list):
             raise ValueError("Invalid career board response")
         rows=data["jobs"]
+        if p=="greenhouse" and isinstance(data.get("meta"),dict):
+            total=data["meta"].get("total")
+            if isinstance(total,int) and total!=len(rows):
+                raise ValueError("Incomplete Greenhouse board response")
         if len(rows)>2000:
             raise ValueError("Too many postings")
         return rows
