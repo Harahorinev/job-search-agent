@@ -61,7 +61,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
             if reason:
                 report["prefiltered"][reason] = report["prefiltered"].get(reason, 0) + 1
                 continue
-            if job["id"].startswith("habr:") and "Описание уточнено пользователем:\n" not in job["description"]:
+            if job["id"].startswith("habr:") and not any(marker in job["description"] for marker in ("Описание уточнено пользователем:\n", "Описание получено из публичной карточки:\n")):
                 report["needs_details"].append({"id":job["id"], "title":job["title"], "url":job["url"], "track":track,
                     "algorithm_score":job["score"], "description":job["description"],
                     "salary_from":job["salary_from"], "salary_to":job["salary_to"], "currency":job["currency"]})
