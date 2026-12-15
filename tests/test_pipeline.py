@@ -48,3 +48,18 @@ class PipelineTests(unittest.TestCase):
         self.assertIsNone(job["gross"])
         self.assertNotIn("Not needed",job["description"])
         self.assertIsNone(normalize(record,now,now))
+
+    def test_russian_source_updated_old_listing(self):
+        now=datetime(2026,12,15,7,0,tzinfo=timezone.utc)
+        record={"vacancy":{"id":"fixture-1","job-name":"Разработчик интерфейсов (React)",
+                "vac_url":"https://trudvsem.ru/vacancy/card/123/fixture-1",
+                "creation-date":"2022-02-25","date_modify":"2026-12-07T16:58:56+0300",
+                "salary_min":40000,"salary_max":40000,"currency":"«руб.»",
+                "term":{"text":"Гибридный график работы"}}}
+        job=normalize(record,now-timedelta(days=30),now)
+        self.assertEqual(job["currency"],"RUR")
+        self.assertEqual(job["salary_from"],40000)
+        self.assertIn("Дата создания: 2022-02-25",job["description"])
+        self.assertIn("Дата обновления: 2026-12-07",job["description"])
+        self.assertIn("Гибридный график",job["description"])
+        self.assertIsNone(normalize(record,now-timedelta(days=7),now))
