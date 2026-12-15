@@ -51,7 +51,7 @@ export default function Home() {
   const [form,setForm] = useState({url:"",title:"",company:"",description:""});
   const [saving,setSaving] = useState(false);
   const [formError,setFormError] = useState("");
-  const [batch,setBatch] = useState({limit:5,min_score:70,per_track:3,refresh:false});
+  const [batch,setBatch] = useState({limit:"5",min_score:"70",per_track:"3",refresh:false});
   const [report,setReport] = useState<Report|null>(null);
   const [running,setRunning] = useState(false);
   const [batchError,setBatchError] = useState("");
@@ -96,9 +96,14 @@ export default function Home() {
       setForm({url:"",title:"",company:"",description:""});setTrack("");setStatus("");setPage(0);setReload(n=>n+1);setTab("jobs");
     } catch (e) {setFormError(errorText(e));} finally {setSaving(false);}
   }
+  const validInteger = (value: string, min: number, max: number) => value.trim() !== "" && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
+  const batchValid = validInteger(batch.limit,1,200) && validInteger(batch.min_score,0,100) && validInteger(batch.per_track,1,50);
   async function runBatch(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();setRunning(true);setBatchError("");setReport(null);setLetters({});setCopyStatus("");setLetterNotice({});
-    try {setReport(await api<Report>("ai/queue",post(batch)));}
+    e.preventDefault();
+    if (running) return;
+    if (!batchValid) {setBatchError("Введите целые числа в допустимых диапазонах.");return;}
+    setRunning(true);setBatchError("");setReport(null);setLetters({});setCopyStatus("");setLetterNotice({});
+    try {setReport(await api<Report>("ai/queue",post({...batch,limit:Number(batch.limit),min_score:Number(batch.min_score),per_track:Number(batch.per_track)})));}
     catch(e) {setBatchError(errorText(e));}
     finally {setRunning(false);}
   }
@@ -157,10 +162,10 @@ export default function Home() {
       )}
       {tab==="scheduler" && <SchedulerPanel/>}
       {tab==="queue" && <section className="panel"><h2>Подготовить AI-очередь</h2><p>Оценка и письмо формируются локальной моделью. Отклики не отправляются.</p><form onSubmit={runBatch} className="filters batch">
-        <label>Кандидатов на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.valueAsNumber}))}/></label>
-        <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.valueAsNumber}))}/></label>
-        <label>Писем на направление<input type="number" min={1} max={50} required value={batch.per_track} onChange={e=>setBatch(b=>({...b,per_track:e.target.valueAsNumber}))}/></label>
-        <label className="check"><input type="checkbox" checked={batch.refresh} onChange={e=>setBatch(b=>({...b,refresh:e.target.checked}))}/> Обновить кеш</label><button className="primary" disabled={running}>{running?"AI обрабатывает…":"Запустить AI"}</button>
+        <label>Кандидатов на направление<input type="number" min={1} max={200} required value={batch.limit} onChange={e=>setBatch(b=>({...b,limit:e.target.value}))}/></label>
+        <label>Минимальный AI-балл<input type="number" min={0} max={100} required value={batch.min_score} onChange={e=>setBatch(b=>({...b,min_score:e.target.value}))}/></label>
+        <label>Писем на направление<input type="number" min={1} max={50} required value={batch.per_track} onChange={e=>setBatch(b=>({...b,per_track:e.target.value}))}/></label>
+        <label className="check"><input type="checkbox" checked={batch.refresh} onChange={e=>setBatch(b=>({...b,refresh:e.target.checked}))}/> Обновить кеш</label><button className="primary" disabled={running||!batchValid}>{running?"AI обрабатывает…":"Запустить AI"}</button>
       </form>{running&&<p role="status" className="notice">Идёт обработка. Не запускайте повторно; можно перейти в другой раздел.</p>}{batchError&&<div role="alert" className="notice">{batchError}</div>}
       {report&&<><div className="summary">Оценено: {report.assessed} · Кеш: {report.cache_hits} · В очереди: {report.queue.length} · Ошибок: {report.errors.length} · Исключено до AI: {Object.values(report.prefiltered??{}).reduce((a,b)=>a+b,0)}</div>{report.errors.length>0&&<div className="notice">{report.errors.map((e,i)=><div key={i}>{e.id}: {e.stage} — {e.error}</div>)}</div>}{report.queue.length===0&&<p className="empty">Нет подходящих вакансий с описанием. Проверьте порог и профиль.</p>}{report.queue.map(c=><article className="candidate" key={c.id}><div className="panelHead"><div><small>{tracks[c.track]??c.track}</small><h3>{c.title}</h3></div><span className="score ai">{c.score}/100 AI</span></div><div className="findings">{[["Совпадения",c.matches],["Пробелы",c.gaps],["Неизвестно",c.unknowns]].map(([label,items])=><div key={label as string}><strong>{label as string}</strong><p>{(items as string[]).join(", ")||"—"}</p></div>)}</div><label>Письмо ({c.letter_source==="existing"?"существующий черновик":"AI-черновик"})<textarea rows={7} value={letters[c.id]??c.letter} onChange={e=>setLetters(l=>({...l,[c.id]:e.target.value}))}/></label><p className="muted">Проверьте факты и нажмите «Сохранить черновик», чтобы записать письмо в базу.</p><div className="actions"><button className="primary" disabled={letterBusy!==null} onClick={()=>saveQueueLetter(c)}>{letterBusy===c.id?"Сохранение…":"Сохранить черновик"}</button><button className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText(letters[c.id]??c.letter);setCopyStatus(c.id+": скопировано");}catch{setCopyStatus("Не удалось скопировать. Выделите текст вручную.");}}}>Копировать письмо</button>{safeUrl(c.url)&&<a href={safeUrl(c.url)!} target="_blank" rel="noreferrer">Открыть источник ↗</a>}</div>{letterNotice[c.id]&&<p role="status">{letterNotice[c.id]}</p>}</article>)}<p role="status">{copyStatus}</p></>}
       </section>}
