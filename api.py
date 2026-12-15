@@ -8,7 +8,7 @@ import os
 import sqlite3
 from contextlib import closing, asynccontextmanager
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Lock, Thread, Event
 from uuid import uuid4
 from typing import Literal
 
@@ -30,7 +30,7 @@ Status = Literal["new", "review", "draft", "applied", "rejected", "interview", "
 
 
 class BatchRequest(BaseModel):
-    limit: int = Field(default=30, ge=1, le=200)
+    limit: int = Field(default=30, ge=0, le=200)
     min_score: int = Field(default=70, ge=0, le=100)
     per_track: int = Field(default=10, ge=1, le=50)
     refresh: bool = False
@@ -96,12 +96,13 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     config_path = Path(config_path or os.environ.get("JOB_AGENT_CONFIG", ROOT / "config.local.json"))
     batch_lock = Lock()
     task_lock = Lock()
+    task_stop = Event()
     task = {"id": None, "state": "idle", "progress": None, "error": None,
             "started_at": None, "finished_at": None}
 
     def task_status():
         with task_lock:
-            return {**task, "busy": batch_lock.locked()}
+            return {**task, "busy": batch_lock.locked(), "stopping": task["state"] == "running" and task_stop.is_set()}
 
     def run_ai_task(cfg, data):
         def progress(value):
@@ -110,10 +111,11 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
         try:
             with closing(connect(db_path)) as db:
                 result = prepare(db, cfg, model, data.limit, data.min_score, data.per_track,
-                                 data.refresh, progress=progress)
-                save_queue(db, result)
+                                 data.refresh, progress=progress, stop_requested=task_stop.is_set)
+                if not result.get("stopped"):
+                    save_queue(db, result)
             with task_lock:
-                task.update(state="success", finished_at=time.time())
+                task.update(state="stopped" if result.get("stopped") else "success", finished_at=time.time())
         except Exception as exc:
             logging.getLogger(__name__).exception("AI background task failed")
             with task_lock:
@@ -211,6 +213,13 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                     job[key] = value
             store(db, job, cfg)
             return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    @app.get("/api/resumes")
+    def resume_inventory():
+        try:
+            return packs.inventory(config(),config_path.parent)
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else "Cannot read local resumes")
 
     @app.get("/api/jobs/{job_id}/package")
     def package_overview(job_id: str, resume_id: str | None = Query(None,max_length=60)):
@@ -421,6 +430,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             raise HTTPException(409, "AI processing already running")
         try:
             with task_lock:
+                task_stop.clear()
                 task.update(id=uuid4().hex, state="running", progress={"stage":"starting","title":None,
                             "assessed":0,"queued":0,"errors":0,"needs_details":0},
                             error=None, started_at=time.time(), finished_at=None)
@@ -430,6 +440,13 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 task.update(state="error", error="WorkerStartError", finished_at=time.time())
             batch_lock.release()
             raise HTTPException(500, "Could not start AI task")
+        return task_status()
+
+    @app.post("/api/ai/task/stop")
+    def stop_ai_task():
+        with task_lock:
+            if task["state"] == "running":
+                task_stop.set()
         return task_status()
 
     @app.post("/api/ai/queue")
