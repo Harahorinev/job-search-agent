@@ -234,3 +234,35 @@ class ApiTests(unittest.TestCase):
 
     def test_distinct_mail_labels(self):
         self.assertEqual(self.client.post("/api/scheduler/start",json={"gmail_label":"JobAgent","replies_label":"jobagent","once":True}).status_code,422)
+
+    def test_resume_inventory_route(self):
+        response=self.client.get("/api/resumes")
+        self.assertEqual(response.status_code,200)
+        self.assertFalse(response.json()["all_four_available"])
+        self.assertEqual(len(response.json()["versions"]),4)
+
+    @patch("api.prepare")
+    def test_stop_unlimited_ai_task(self, prepare):
+        entered, release = Event(), Event()
+        def work(*args, **kwargs):
+            self.assertEqual(args[3],0)
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("test timed out")
+            self.assertTrue(kwargs["stop_requested"]())
+            return {"queue":[],"errors":[],"assessed":1,"cache_hits":0,"stopped":True}
+        prepare.side_effect=work
+        try:
+            self.assertEqual(self.client.post("/api/ai/task",json={"limit":0}).status_code,202)
+            self.assertTrue(entered.wait(2))
+            self.assertTrue(self.client.post("/api/ai/task/stop").json()["stopping"])
+        finally:
+            release.set()
+        for _ in range(100):
+            status=self.client.get("/api/ai/task").json()
+            if not status["busy"]:
+                break
+            time.sleep(.02)
+        self.assertEqual(status["state"],"stopped")
+        self.assertFalse(status["busy"])
+        self.assertEqual(self.client.get("/api/ai/queue").json()["assessed"],0)
