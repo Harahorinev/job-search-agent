@@ -138,10 +138,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
-JOB_AGENT_DB=demo.sqlite3 python -m uvicorn api:app --host 127.0.0.1 --port 8000
+JOB_AGENT_DB=demo.sqlite3 python -m uvicorn api:app --host 127.0.0.1 --port 8010
 ```
 
-Swagger: http://127.0.0.1:8000/docs. По умолчанию используется jobs.sqlite3; для демонстрации явно указан demo.sqlite3. Для реальной базы уберите JOB_AGENT_DB. Профиль берётся из config.local.json. Не публикуйте API наружу: он рассчитан на одного локального пользователя, без авторизации, CORS и TLS. Для будущего Next.js используем серверный прокси.
+Swagger: http://127.0.0.1:8010/docs. По умолчанию используется jobs.sqlite3; для демонстрации явно указан demo.sqlite3. Для реальной базы уберите JOB_AGENT_DB. Профиль берётся из config.local.json. Не публикуйте API наружу: он рассчитан на одного локального пользователя, без авторизации, CORS и TLS. Для будущего Next.js используем серверный прокси.
 
 - GET /api/health — состояние API и наличие файла профиля (не проверяет Ollama).
 - GET /api/jobs — фильтры track/status, limit/offset.
@@ -154,7 +154,7 @@ Swagger: http://127.0.0.1:8000/docs. По умолчанию используе�
 
 ## 11. Next.js frontend
 
-Нужен Node.js 20.9+ (рекомендуется 22). В первом терминале запустите backend на 127.0.0.1:8000, например с demo.sqlite3 (раздел 10, Python 3.13). Во втором терминале:
+Нужен Node.js 20.9+ (рекомендуется 22). В первом терминале запустите backend на 127.0.0.1:8010, например с demo.sqlite3 (раздел 10, Python 3.13). Во втором терминале:
 
 ```bash
 cd frontend
