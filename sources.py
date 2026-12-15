@@ -1,0 +1,144 @@
+"""Official public Jobicy feed. One pass per hour; no automatic applications."""
+import argparse
+import json
+import re
+import time
+from datetime import datetime, timezone, timedelta
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+from contextlib import closing
+
+from agent import connect, store, terms
+
+ENDPOINT = "https://jobicy.com/api/jobs?count=100&geo=anywhere&industry=engineering"
+TITLE_TERMS = {
+    "frontend": ["frontend", "front-end", "front end", "react", "react native", "next.js", "typescript"],
+    "ai": ["ai engineer", "ai developer", "llm", "machine learning", "ml engineer", "rag", "applied ai", "generative ai"],
+}
+
+
+class PlainText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.hidden += 1
+        elif tag in ("p", "li", "br", "div", "h2", "h3"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self.hidden = max(0, self.hidden - 1)
+        elif tag in ("p", "li", "div"):
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def plain(value):
+    parser = PlainText()
+    parser.feed(str(value or ""))
+    return "\n".join(" ".join(line.split()) for line in "".join(parser.parts).splitlines() if line.strip())
+
+
+def parse_date(value):
+    try:
+        date = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def normalize(item, config, now):
+    if not isinstance(item, dict):
+        return None
+    ident = str(item.get("id", ""))
+    title = plain(item.get("jobTitle"))[:300]
+    if not ident.isdigit() or not any(terms(title, words) for words in TITLE_TERMS.values()):
+        return None
+    url = str(item.get("url", ""))
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.hostname != "jobicy.com" or parts.username or parts.password or not parts.path.startswith("/jobs/"):
+            return None
+    except ValueError:
+        return None
+    published = parse_date(item.get("pubDate"))
+    expiry = parse_date(item.get("expiryDate"))
+    if not published or published > now or published < now - timedelta(days=min(7, max(1, int(config.get("period_days", 7))))):
+        return None
+    if expiry and expiry <= now:
+        return None
+    geo = str(item.get("jobGeo", ""))
+    if geo.strip().lower() != "anywhere":
+        return None
+    desc = plain(item.get("jobDescription") or item.get("jobExcerpt"))[:25000]
+    pay = " ".join(str(item.get(k) or "") for k in ("salaryMin", "salaryMax", "salaryCurrency", "salaryPeriod")).strip()
+    metadata = f"Источник: Jobicy\nРегион: {geo}\nФормат: remote\nДата публикации: {published.isoformat()}\n"
+    if pay:
+        metadata += "Зарплата по источнику (без пересчёта): " + pay + "\n"
+    return dict(id="jobicy:"+ident,title=title,company=plain(item.get("companyName"))[:300],url=url,description=metadata+"\n"+desc)
+
+
+def fetch_jobs():
+    req = Request(ENDPOINT, headers={"Accept":"application/json","User-Agent":"PersonalJobSearchAgent/0.3"})
+    with urlopen(req, timeout=30) as response:
+        raw = response.read(12_000_001)
+    if len(raw) > 12_000_000:
+        raise ValueError("Feed too large")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get("success") is False or not isinstance(data.get("jobs"), list):
+        raise ValueError("Invalid Jobicy feed")
+    return data
+
+
+def sync_jobicy(db, config):
+    db.execute("CREATE TABLE IF NOT EXISTS source_runs (source TEXT PRIMARY KEY, attempted REAL NOT NULL)")
+    db.commit()
+    db.execute("BEGIN IMMEDIATE")
+    now = time.time()
+    previous = db.execute("SELECT attempted FROM source_runs WHERE source='jobicy'").fetchone()
+    if previous and now - previous[0] < 3600:
+        db.rollback()
+        return {"source":"Jobicy","cooldown":True,"added":0,"duplicates":0,"matched":0}
+    db.execute("INSERT INTO source_runs VALUES ('jobicy',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted",(now,))
+    db.commit()
+    data = fetch_jobs()
+    report = {"source":"Jobicy","cooldown":False,"received":len(data["jobs"]),"matched":0,"added":0,"duplicates":0,"has_more":bool(data.get("hasMore"))}
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for item in data["jobs"]:
+            job = normalize(item, config, datetime.now(timezone.utc))
+            if job is None:
+                continue
+            report["matched"] += 1
+            if db.execute("SELECT 1 FROM jobs WHERE id=?", (job["id"],)).fetchone():
+                report["duplicates"] += 1
+                continue
+            store(db, job, config)
+            report["added"] += 1
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", default="jobs.sqlite3")
+    parser.add_argument("--config", default="config.local.json")
+    args = parser.parse_args()
+    try:
+        cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+        with closing(connect(args.db)) as db:
+            print(json.dumps(sync_jobicy(db, cfg), ensure_ascii=False, indent=2))
+    except (OSError, ValueError, KeyError) as exc:
+        parser.exit(1, f"Source error: {type(exc).__name__}: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
