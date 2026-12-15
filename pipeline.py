@@ -22,6 +22,20 @@ def ensure_tables(db):
     db.commit()
 
 
+def load_settings(db):
+    db.execute("CREATE TABLE IF NOT EXISTS scheduler_settings (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL)")
+    row = db.execute("SELECT settings FROM scheduler_settings WHERE id=1").fetchone()
+    db.commit()
+    return json.loads(row[0]) if row else None
+
+
+def save_settings(db, settings):
+    db.execute("CREATE TABLE IF NOT EXISTS scheduler_settings (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL)")
+    with db:
+        db.execute("INSERT INTO scheduler_settings(id,settings) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",
+                   (json.dumps(settings,ensure_ascii=False),))
+
+
 def save_queue(db, report):
     ensure_tables(db)
     with db:
