@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from eligibility import exclusion
 
 from ollama_preview import (
     analysis_payload, letter_payload, request_json, validate_analysis, validate_letter,
@@ -34,18 +35,26 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )""")
     db.commit()
-    report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0}
+    report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {}}
     db.row_factory = sqlite3.Row
     for track, profile in config["tracks"].items():
         rows = db.execute(
             """SELECT * FROM jobs WHERE track=? AND status IN ('new','review','draft')
             AND trim(coalesce(description,'')) <> ''
             AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.job_id=jobs.id)
-            ORDER BY score DESC, id LIMIT ?""", (track, limit)
+            ORDER BY score DESC, id""", (track,)
         ).fetchall()
         ranked = []
+        attempted = 0
         for row in rows:
             job = dict(row)
+            reason = exclusion(job, config)
+            if reason:
+                report["prefiltered"][reason] = report["prefiltered"].get(reason, 0) + 1
+                continue
+            if attempted >= limit:
+                continue
+            attempted += 1
             try:
                 result, hit = cached(db, analysis_payload(job, profile, model),
                                      "analysis", validate_analysis, refresh)
