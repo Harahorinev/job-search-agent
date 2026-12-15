@@ -266,3 +266,19 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status["state"],"stopped")
         self.assertFalse(status["busy"])
         self.assertEqual(self.client.get("/api/ai/queue").json()["assessed"],0)
+
+    def test_scheduler_settings_persist_without_start(self):
+        initial=self.client.get("/api/scheduler/settings").json()
+        self.assertFalse(initial["saved"])
+        settings={"limit":0,"interval_minutes":60,"per_track":10,"gmail_label":"JobAgent","replies_label":"JobReplies","jobicy":False}
+        result=self.client.post("/api/scheduler/settings",json=settings)
+        self.assertEqual(result.status_code,200)
+        self.assertTrue(result.json()["saved"])
+        other=TestClient(create_app(self.db,self.db.parent/"config.json"),base_url="http://localhost")
+        self.addCleanup(other.close)
+        loaded=other.get("/api/scheduler/settings").json()["settings"]
+        for key,value in settings.items():
+            self.assertEqual(loaded[key],value)
+        self.assertFalse(other.get("/api/scheduler").json()["active"])
+        self.assertEqual(other.post("/api/scheduler/settings",json={"gmail_label":"JobAgent","replies_label":"jobagent"}).status_code,422)
+        self.assertEqual(other.get("/api/scheduler/settings").json()["settings"],loaded)
