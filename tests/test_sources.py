@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
 from agent import connect
-from sources import normalize, sync_jobicy, sync_gmail
+from sources import normalize, sync_jobicy, sync_gmail, jobicy_status
 from ollama_preview import letter_payload, validate_letter
 
 
@@ -61,6 +61,34 @@ class SourceTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(sync_gmail(self.db,self.cfg,"JobAgent")["duplicates"],1)
         self.assertEqual(self.db.execute("SELECT status FROM jobs WHERE id='hh:999'").fetchone()[0],"applied")
+
+    def test_legacy_attempt_unknown(self):
+        import time
+        self.db.execute("CREATE TABLE source_runs (source TEXT PRIMARY KEY, attempted REAL NOT NULL)")
+        self.db.execute("INSERT INTO source_runs VALUES ('jobicy',?)",(time.time(),))
+        self.db.commit()
+        self.assertEqual(jobicy_status(self.db)["state"],"unknown")
+        self.assertTrue(jobicy_status(self.db)["cooldown"])
+
+    @patch("sources.fetch_jobs")
+    def test_persist_outcomes(self, fetch):
+        from urllib.error import HTTPError
+        fetch.side_effect = HTTPError("https://jobicy.com/api/jobs",429,"Too Many Requests",None,None)
+        with self.assertRaises(HTTPError):
+            sync_jobicy(self.db,self.cfg)
+        result = jobicy_status(self.db)
+        self.assertEqual(result["state"],"error")
+        self.assertEqual(result["last_result"]["http_status"],429)
+        self.assertTrue(sync_jobicy(self.db,self.cfg)["cooldown"])
+        self.db.execute("UPDATE source_runs SET attempted=0")
+        self.db.commit()
+        fetch.side_effect = None
+        fetch.return_value = {"jobs":[dict(self.item, jobGeo="USA"),self.item]}
+        sync_jobicy(self.db,self.cfg)
+        result = jobicy_status(self.db)
+        self.assertEqual(result["state"],"success")
+        self.assertEqual(result["last_result"]["excluded"],{"geography":1})
+        self.assertEqual(result["last_result"]["added"],1)
 
     def test_english_letter(self):
         job = normalize(self.item, self.cfg, self.now)
