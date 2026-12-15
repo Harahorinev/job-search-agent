@@ -2,11 +2,14 @@
 import base64
 import binascii
 import json
+import logging
+import time
 import os
 import sqlite3
 from contextlib import closing, asynccontextmanager
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
+from uuid import uuid4
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
@@ -68,6 +71,31 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     db_path = Path(db_path or os.environ.get("JOB_AGENT_DB", ROOT / "jobs.sqlite3"))
     config_path = Path(config_path or os.environ.get("JOB_AGENT_CONFIG", ROOT / "config.local.json"))
     batch_lock = Lock()
+    task_lock = Lock()
+    task = {"id": None, "state": "idle", "progress": None, "error": None,
+            "started_at": None, "finished_at": None}
+
+    def task_status():
+        with task_lock:
+            return {**task, "busy": batch_lock.locked()}
+
+    def run_ai_task(cfg, data):
+        def progress(value):
+            with task_lock:
+                task["progress"] = value
+        try:
+            with closing(connect(db_path)) as db:
+                result = prepare(db, cfg, model, data.limit, data.min_score, data.per_track,
+                                 data.refresh, progress=progress)
+                save_queue(db, result)
+            with task_lock:
+                task.update(state="success", finished_at=time.time())
+        except Exception as exc:
+            logging.getLogger(__name__).exception("AI background task failed")
+            with task_lock:
+                task.update(state="error", error=type(exc).__name__, finished_at=time.time())
+        finally:
+            batch_lock.release()
 
     def config():
         try:
@@ -271,6 +299,28 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
         with closing(connect(db_path)) as db:
             rows = db.execute("SELECT track,status,count(*) AS count FROM jobs GROUP BY track,status ORDER BY track,status").fetchall()
             return {"total": sum(row["count"] for row in rows), "groups": [dict(row) for row in rows]}
+
+    @app.get("/api/ai/task")
+    def ai_task_status():
+        return task_status()
+
+    @app.post("/api/ai/task", status_code=202)
+    def start_ai_task(data: BatchRequest):
+        cfg = config()
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409, "AI processing already running")
+        try:
+            with task_lock:
+                task.update(id=uuid4().hex, state="running", progress={"stage":"starting","title":None,
+                            "assessed":0,"queued":0,"errors":0,"needs_details":0},
+                            error=None, started_at=time.time(), finished_at=None)
+            Thread(target=run_ai_task, args=(cfg, data), daemon=True).start()
+        except Exception:
+            with task_lock:
+                task.update(state="error", error="WorkerStartError", finished_at=time.time())
+            batch_lock.release()
+            raise HTTPException(500, "Could not start AI task")
+        return task_status()
 
     @app.post("/api/ai/queue")
     def ai_queue(data: BatchRequest):
