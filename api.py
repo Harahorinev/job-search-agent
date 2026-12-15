@@ -38,6 +38,7 @@ class SchedulerInput(BatchRequest):
     jobicy: bool = True
     trudvsem: bool = False
     habr: bool = False
+    wwr: bool = False
     habr_details: bool = False
     habr_details_limit: int = Field(default=5, ge=1, le=5)
     gmail_label: str | None = Field(default=None, max_length=80)
