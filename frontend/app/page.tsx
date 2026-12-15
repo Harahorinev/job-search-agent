@@ -26,7 +26,7 @@ const post = (body: object): RequestInit => ({method:"POST", headers:{"Content-T
 function safeUrl(raw: string | null) {
   try {
     const url = new URL(raw ?? "");
-    return url.protocol === "https:" && !url.username && !url.password && (((url.hostname === "hh.ru" || url.hostname.endsWith(".hh.ru")) && /^\/vacancy\/\d+\/?$/.test(url.pathname)) || (url.hostname === "jobicy.com" && url.pathname.startsWith("/jobs/"))) ? url.href : null;
+    return url.protocol === "https:" && !url.username && !url.password && (((url.hostname === "hh.ru" || url.hostname.endsWith(".hh.ru")) && /^\/vacancy\/\d+\/?$/.test(url.pathname)) || (url.hostname === "jobicy.com" && url.pathname.startsWith("/jobs/")) || (["trudvsem.ru","www.trudvsem.ru"].includes(url.hostname) && url.pathname.startsWith("/vacancy/card/"))) ? url.href : null;
   } catch { return null; }
 }
 function salary(job: Job) {
