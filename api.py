@@ -20,6 +20,7 @@ from mail_adapter import vacancy_ref, extract_jobs
 from ai_batch import prepare
 from sources import sync_jobicy, jobicy_status
 from pipeline import Scheduler, save_queue, read_queue, recent_runs
+import tracker
 
 ROOT = Path(__file__).resolve().parent
 Track = Literal["frontend", "ai", "unknown"]
@@ -42,6 +43,7 @@ class SchedulerInput(BatchRequest):
     habr_details: bool = False
     habr_details_limit: int = Field(default=5, ge=1, le=5)
     gmail_label: str | None = Field(default=None, max_length=80)
+    replies_label: str | None = Field(default=None, max_length=80)
     once: bool = False
 
 
@@ -65,6 +67,14 @@ class StatusInput(BaseModel):
     status: Status
     note: str = Field(default="", max_length=2000)
     confirmed: bool = False
+
+
+class ReplyResolution(BaseModel):
+    job_id: str | None = Field(default=None, max_length=300)
+    status: Status = "applied"
+    note: str = Field(default="", max_length=2000)
+    confirmed: bool = False
+    dismiss: bool = False
 
 
 class MailInput(BaseModel):
@@ -126,6 +136,8 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
         cfg = config()
         if data.habr_details and cfg.get("habr_public_details_allowed") is not True:
             raise HTTPException(422, "Загрузка карточек Хабра не разрешена в config.local.json")
+        if data.replies_label and data.replies_label.strip().casefold() == (data.gmail_label or "").strip().casefold():
+            raise HTTPException(422, "Используйте разные ярлыки для вакансий и ответов")
         if not scheduler.start(data.model_dump(exclude={"once","refresh"}), once=data.once):
             raise HTTPException(409, "Планировщик уже запущен")
         return scheduler.status()
@@ -305,6 +317,31 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 return sync_jobicy(db, cfg)
         except (OSError, ValueError, KeyError, sqlite3.Error):
             raise HTTPException(502, "Не удалось получить вакансии Jobicy. Повторите не раньше чем через час.")
+
+    @app.get("/api/tracker")
+    def tracker_status():
+        with closing(connect(db_path)) as db:
+            return {"applications": tracker.applications(db), "replies": tracker.replies(db)}
+
+    @app.post("/api/tracker/import")
+    def import_reply(data: MailInput):
+        try:
+            raw = base64.b64decode(data.eml_base64, validate=True)
+            with closing(connect(db_path)) as db:
+                return tracker.import_reply(db, raw)
+        except (ValueError, binascii.Error, LookupError, TypeError):
+            raise HTTPException(422, "Не удалось прочитать письмо")
+
+    @app.post("/api/tracker/replies/{ident}")
+    def resolve_reply(ident: str, data: ReplyResolution):
+        try:
+            with closing(connect(db_path)) as db:
+                tracker.resolve(db, ident, data.job_id, data.status, data.note, data.confirmed, data.dismiss)
+        except LookupError:
+            raise HTTPException(404, "Письмо не найдено")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        return {"ok": True}
 
     @app.get("/api/stats")
     def stats():
