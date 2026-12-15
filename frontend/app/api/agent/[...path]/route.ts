@@ -17,9 +17,10 @@ async function proxy(request: NextRequest, context: Context) {
   const isPost = request.method === "POST";
   const jobPath = path[0] === "jobs" && /^[a-zA-Z0-9:_-]+$/.test(path[1] ?? "");
   const allowed = isPost
-    ? ["jobs", "ai/queue", "ai/task", "import/mail", "sources/jobicy", "scheduler/start", "scheduler/stop"].includes(route) ||
+    ? ["jobs", "ai/queue", "ai/task", "import/mail", "tracker/import", "sources/jobicy", "scheduler/start", "scheduler/stop"].includes(route) ||
+      (path.length === 3 && path[0] === "tracker" && path[1] === "replies" && /^[a-f0-9]{64}$/.test(path[2])) ||
       (jobPath && path.length === 3 && ["letter", "status", "description"].includes(path[2]))
-    : ["health", "jobs", "stats", "sources/jobicy", "ai/queue", "ai/task", "scheduler", "scheduler/runs"].includes(route) ||
+    : ["tracker", "health", "jobs", "stats", "sources/jobicy", "ai/queue", "ai/task", "scheduler", "scheduler/runs"].includes(route) ||
       (jobPath && (path.length === 2 || (path.length === 3 && path[2] === "history")));
   if (!allowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
   let body: string | undefined;
@@ -29,7 +30,7 @@ async function proxy(request: NextRequest, context: Context) {
       return NextResponse.json({ detail: "Same-origin JSON required" }, { status: 403 });
     }
     body = await request.text();
-    if (body.length > (route === "import/mail" ? 2800100 : 200000)) {
+    if (body.length > (["import/mail","tracker/import"].includes(route) ? 2800100 : 200000)) {
       return NextResponse.json({ detail: "Request too large" }, { status: 413 });
     }
   }
