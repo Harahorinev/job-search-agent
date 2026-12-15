@@ -8,7 +8,7 @@ from pathlib import Path
 from eligibility import exclusion
 
 from ollama_preview import (
-    analysis_payload, letter_payload, request_json, validate_analysis, validate_letter,
+    analysis_payload, letter_payload, request_json, validate_analysis, validate_grounded_letter, safe_letter,
 )
 
 
@@ -71,10 +71,13 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
             source = "existing" if letter.strip() else "ai"
             if source == "ai":
                 try:
-                    letter, hit = cached(db, letter_payload(job, profile, model),
-                                         "letter", validate_letter, refresh)
+                    letter, hit = cached(db, letter_payload(job, profile, model, result),
+                                         "letter", lambda raw: validate_grounded_letter(raw, job, profile, result), refresh)
                     report["cache_hits"] += int(hit)
-                except (OSError, ValueError, KeyError, TypeError) as exc:
+                except ValueError:
+                    letter = safe_letter(job, profile, result)
+                    source = "template"
+                except (OSError, KeyError, TypeError) as exc:
                     report["errors"].append({"id": job["id"], "stage": "letter", "error": type(exc).__name__})
                     continue
             report["queue"].append({"id": job["id"], "title": job["title"], "url": job["url"],
