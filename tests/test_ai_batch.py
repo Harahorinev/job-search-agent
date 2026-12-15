@@ -1,0 +1,62 @@
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+from agent import connect
+from ai_batch import prepare
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        self.db = connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.cfg = {"tracks": {"frontend": {"verified_skills": ["React"]}}}
+        for ident, status, desc in [
+            ("good", "new", "React developer"),
+            ("low", "new", "Other requirements"),
+            ("applied", "applied", "React developer"),
+            ("empty", "new", ""),
+            ("pending", "new", "React developer"),
+        ]:
+            self.db.execute("INSERT INTO jobs(id,title,description,track,score,status) VALUES (?,?,?,?,?,?)",
+                            (ident, ident, desc, "frontend", 80, status))
+        self.db.execute("INSERT INTO email_outbox(job_id,recipient,message_id,state) VALUES ('pending','example@example.org','test','pending')")
+        self.db.commit()
+
+    @staticmethod
+    def answer(body):
+        if "letter" in body["format"]["properties"]:
+            return {"letter": "Здравствуйте! Меня заинтересовала вакансия, у меня есть опыт React."}
+        score = 30 if "Other requirements" in body["messages"][1]["content"] else 85
+        return {"score": score, "matches": [], "gaps": [], "unknowns": []}
+
+    @patch("ai_batch.request_json")
+    def test_batch_and_cache(self, request):
+        request.side_effect = self.answer
+        first = prepare(self.db, self.cfg, "test")
+        self.assertEqual(first["assessed"], 2)
+        self.assertEqual([x["id"] for x in first["queue"]], ["good"])
+        self.assertEqual(first["errors"], [])
+        self.assertEqual(request.call_count, 3)
+        second = prepare(self.db, self.cfg, "test")
+        self.assertEqual(second["cache_hits"], 3)
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(self.db.execute("SELECT status FROM jobs WHERE id='good'").fetchone()[0], "new")
+        prepare(self.db, self.cfg, "test", refresh=True)
+        self.assertEqual(request.call_count, 6)
+
+    @patch("ai_batch.request_json")
+    def test_failure_not_cached(self, request):
+        request.side_effect = ValueError("invalid result")
+        result = prepare(self.db, self.cfg, "test")
+        self.assertEqual(len(result["errors"]), 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM ai_cache").fetchone()[0], 0)
+
+    @patch("ai_batch.request_json")
+    def test_existing_letter_preserved(self, request):
+        request.side_effect = self.answer
+        self.db.execute("UPDATE jobs SET letter='Manual draft' WHERE id='good'")
+        result = prepare(self.db, self.cfg, "test")
+        self.assertEqual(result["queue"][0]["letter"], "Manual draft")
+        self.assertEqual(result["queue"][0]["letter_source"], "existing")
+        self.assertEqual(request.call_count, 2)
