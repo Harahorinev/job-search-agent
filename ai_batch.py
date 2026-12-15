@@ -44,7 +44,7 @@ def cached(db, body, kind, validator, refresh=False):
     return result, False
 
 
-def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=False, progress=None):
+def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=False, progress=None, stop_requested=None):
     db.execute("""CREATE TABLE IF NOT EXISTS ai_cache (
         cache_key TEXT PRIMARY KEY, kind TEXT NOT NULL, result TEXT NOT NULL,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -57,7 +57,12 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
     from habr_source import repair_imported
     repaired = repair_imported(db, config)
     report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {},
-              "assessments": [], "remaining": 0, "new_attempts": 0, "refresh_pending": 0, "metadata_repaired": repaired, "needs_details": []}
+              "assessments": [], "stopped": False, "remaining": 0, "new_attempts": 0, "refresh_pending": 0, "metadata_repaired": repaired, "needs_details": []}
+    def stopped():
+        if stop_requested is not None and stop_requested():
+            report["stopped"] = True
+            return True
+        return False
     def notify(stage, job=None):
         if progress is not None:
             progress({"stage":stage,"title":job["title"] if job else None,
@@ -76,6 +81,8 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
             continue
         report["needs_details"].append({k:job[k] for k in ("id","title","url","track","description","salary_from","salary_to","currency")} | {"algorithm_score":job["score"],"description":""})
     for track, profile in config["tracks"].items():
+        if stopped():
+            return report
         rows = db.execute(
             """SELECT * FROM jobs WHERE track=? AND status IN ('new','review','draft')
             AND trim(coalesce(description,'')) <> ''
@@ -120,7 +127,9 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
         # is stable for ties. Cached candidates never consume the normal inference budget.
         pending.sort(key=lambda entry: (entry[0], -entry[1]["score"], entry[1]["id"]))
         for _, job, body, key, previous in pending:
-            if attempted >= limit:
+            if stopped():
+                return report
+            if limit and attempted >= limit:
                 if previous is not None:
                     record(job,previous,True)
                     report["refresh_pending"] += int(refresh)
@@ -144,6 +153,8 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
         notify("ranking")
         ranked.sort(key=lambda pair: (-pair[1]["score"], pair[0]["id"]))
         for job, result in ranked[:per_track]:
+            if stopped():
+                return report
             # Keep the existing human-reviewed draft untouched.
             letter = job.get("letter") or ""
             source = "existing" if letter.strip() else "ai"
@@ -171,12 +182,12 @@ def main():
     parser.add_argument("--db", default="jobs.sqlite3")
     parser.add_argument("--config", default="config.local.json")
     parser.add_argument("--model", default="qwen3.5:9b")
-    parser.add_argument("--limit", type=int, default=30, help="Max new or refreshed AI assessments per track")
+    parser.add_argument("--limit", type=int, default=30, help="Max new or refreshed AI assessments per track; 0 = all eligible")
     parser.add_argument("--min-score", type=int, default=70)
     parser.add_argument("--per-track", type=int, default=10)
     parser.add_argument("--refresh", action="store_true", help="Ignore cached results")
     args = parser.parse_args()
-    if not (1 <= args.limit <= 200 and 0 <= args.min_score <= 100 and 1 <= args.per_track <= 50):
+    if not (0 <= args.limit <= 200 and 0 <= args.min_score <= 100 and 1 <= args.per_track <= 50):
         parser.error("Invalid limit, min-score or per-track")
     try:
         config = json.loads(Path(args.config).read_text(encoding="utf-8"))
