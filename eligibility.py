@@ -3,6 +3,7 @@ import re
 
 FRONT = re.compile(r"front[ -]?end|фронт[ -]?енд|фронтенд|react|next\.js|typescript|javascript|веб[ -]?разработ|разработчик интерфейс", re.I)
 AI = re.compile(r"\b(?:ai|ml|llm|rag|nlp)\b|machine learning|deep learning|data scientist|машинн\w* обучен|искусственн\w* интеллект|нейросет|генеративн\w* (?:ии|модел)|\bии\b", re.I)
+NON_ENGINEERING = re.compile(r"\b(?:product manager|growth manager|creative strategist|business analyst|data analyst|security analyst|security researcher|cto|head of frontend|head of ui)\b|(?:продакт|продукт|бизнес)[ -]?(?:менеджер|аналитик)|менеджер продукта|аналитик(?: данных| ai| ии)|архитектор|\b(?:data engineer|data scientist)\b", re.I)
 OFF_TRACK = re.compile(r"\b(?:devops|sre|qa|tester|test automation|tessa|1с|1c)\b|тестиров|системн\w* администрат", re.I)
 JUNIOR = re.compile(r"\b(?:junior|intern|internship|trainee)\b|стаж[её]р|стажировк|младш\w* разработ", re.I)
 MIXED_LEVEL = re.compile(r"\b(?:middle|senior|lead)\b|средн\w* уровень|старш|ведущ", re.I)
@@ -17,7 +18,7 @@ def exclusion(job, config):
     track = job.get("track")
     if JUNIOR.search(title) and not MIXED_LEVEL.search(title):
         return "junior"
-    if OFF_TRACK.search(title):
+    if OFF_TRACK.search(title) or NON_ENGINEERING.search(title):
         return "off_track"
     if track == "frontend" and AI.search(title) and not FRONT.search(title):
         return "off_track"
