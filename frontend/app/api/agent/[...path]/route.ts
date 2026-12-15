@@ -1,0 +1,52 @@
+import { NextRequest, NextResponse } from "next/server";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Context = { params: Promise<{ path: string[] }> };
+
+const localHosts = new Set(["127.0.0.1:3000", "localhost:3000"]);
+const allowedOrigins = new Set(["http://127.0.0.1:3000", "http://localhost:3000"]);
+
+async function proxy(request: NextRequest, context: Context) {
+  if (!localHosts.has(request.headers.get("host") ?? "")) {
+    return NextResponse.json({ detail: "Local access only" }, { status: 403 });
+  }
+  const { path } = await context.params;
+  const route = path.join("/");
+  const isPost = request.method === "POST";
+  const allowed = isPost
+    ? ["jobs", "ai/queue"].includes(route)
+    : ["health", "jobs", "stats"].includes(route) ||
+      (path.length === 2 && path[0] === "jobs" && /^[a-zA-Z0-9:_-]+$/.test(path[1]));
+  if (!allowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
+  let body: string | undefined;
+  if (isPost) {
+    if (!allowedOrigins.has(request.headers.get("origin") ?? "") ||
+        !request.headers.get("content-type")?.startsWith("application/json")) {
+      return NextResponse.json({ detail: "Same-origin JSON required" }, { status: 403 });
+    }
+    body = await request.text();
+    if (body.length > 200000) {
+      return NextResponse.json({ detail: "Request too large" }, { status: 413 });
+    }
+  }
+  const target = new URL("http://127.0.0.1:8000/api/" + path.map(encodeURIComponent).join("/"));
+  target.search = request.nextUrl.search;
+  try {
+    const response = await fetch(target, {
+      method: request.method, body,
+      headers: isPost ? { "Content-Type": "application/json" } : {},
+      cache: "no-store", redirect: "error",
+      signal: AbortSignal.timeout(route === "ai/queue" ? 600000 : 15000),
+    });
+    return new NextResponse(await response.text(), {
+      status: response.status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json({ detail: "FastAPI недоступен или истекло время запроса. Проверьте терминал backend." }, { status: 502 });
+  }
+}
+export const GET = proxy;
+export const POST = proxy;
