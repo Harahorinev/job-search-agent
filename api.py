@@ -79,6 +79,7 @@ class StatusInput(BaseModel):
 class ReplyDraftInput(BaseModel):
     language: Literal["ru","en"] = "ru"
     context: str = Field(default="",max_length=2000)
+    preview: bool = False
 
 
 class ReplyDraftSave(BaseModel):
@@ -458,7 +459,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             raise HTTPException(409,"Дождитесь окончания AI-анализа или планировщика")
         try:
             with closing(connect(db_path)) as db:
-                draft,hit=reply_drafts.generate(db,ident,model,data.language,data.context)
+                draft,hit=reply_drafts.generate(db,ident,model,data.language,data.context,preview=data.preview)
                 return {"draft":draft,"cache_hit":hit}
         except LookupError:
             raise HTTPException(404,"Письмо не найдено")
