@@ -1,5 +1,6 @@
 """Local, user-verified application routes. No network lookup or automated form submission."""
 import hashlib
+import json
 import re
 from urllib.parse import urlsplit
 from application_pack import eligible_job, catalog, prepare_pack
@@ -91,22 +92,28 @@ def forms(db,config,root):
                 "original_url":job["url"],"score":entry["score"],"letter":meta["letter"],
                 "filename":meta["filename"],"resume_id":meta["resume_id"],"fingerprint":meta["fingerprint"],
                 "description_hash":desc_hash(job),"verified":bool(verified)})
+            rows[-1]["form_token"]=hashlib.sha256(json.dumps(rows[-1],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         except (ValueError,TypeError,OSError,LookupError):
             continue
     return rows
 
 
-def mark_applied(db,config,root,job_id,fingerprint,confirmed):
+def form_package(db,config,root,job_id,token):
+    row=next((x for x in forms(db,config,root) if x["id"]==job_id),None)
+    if not row or row["form_token"]!=token:
+        raise ValueError("Пакет изменился; обновите очередь")
+    return row
+
+
+def mark_applied(db,config,root,job_id,token,confirmed):
     if not confirmed:
         raise ValueError("Подтвердите, что заявка действительно отправлена")
-    row=next((x for x in forms(db,config,root) if x["id"]==job_id),None)
-    if not row or row["fingerprint"]!=fingerprint:
-        raise ValueError("Пакет изменился; обновите очередь")
+    row=form_package(db,config,root,job_id,token)
     with db:
         db.execute("BEGIN IMMEDIATE")
         job=eligible_job(db,job_id)
         meta,_=prepare_pack(db,config,root,job_id,row["resume_id"],draft_letter=row["letter"])
-        if meta["fingerprint"]!=fingerprint or desc_hash(job)!=row["description_hash"]:
+        if meta["fingerprint"]!=row["fingerprint"] or desc_hash(job)!=row["description_hash"]:
             raise ValueError("Пакет изменился")
         db.execute("UPDATE jobs SET status='applied',letter=? WHERE id=?",(meta["letter"],job_id))
         db.execute("INSERT INTO history(job_id,status,note) VALUES (?,'applied',?)",
