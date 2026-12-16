@@ -50,6 +50,9 @@ def read_queue(db, config=None):
     if not row:
         return {"queue":[],"errors":[],"assessed":0,"cache_hits":0,"updated_at":None}
     result = json.loads(row[0])
+    from candidate_mode import enabled, fingerprint
+    if enabled(config or {}) and result.get("profile_fingerprint")!=fingerprint(config):
+        return {"queue":[],"errors":[],"assessed":0,"cache_hits":0,"updated_at":None,"profile_changed":True}
     active = []
     for candidate in result["queue"]:
         job = db.execute("""SELECT * FROM jobs WHERE id=?
@@ -133,7 +136,8 @@ def run_cycle(db, cfg, model, options, stop_requested=None):
         if options.get("trudvsem"):
             from trudvsem_source import sync_trudvsem
             step("trudvsem",lambda:sync_trudvsem(db,cfg))
-        if options.get("wwr"):
+        from candidate_mode import enabled
+        if options.get("wwr") and not enabled(cfg):
             from wwr_source import sync_wwr
             step("wwr",lambda:sync_wwr(db,cfg))
         if options.get("career_boards"):
