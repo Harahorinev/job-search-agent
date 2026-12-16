@@ -20,6 +20,8 @@ def catalog(config, root, job):
     base = expected.resolve()
     if base != expected:
         raise ValueError("resumes.local must not be a symbolic link")
+    from candidate_mode import enabled, validate
+    validate(config)
     entries = config.get("resumes", [])
     if not isinstance(entries,list):
         raise ValueError("resumes must be a list")
@@ -62,9 +64,9 @@ def catalog(config, root, job):
 def inventory(config, root):
     rows = catalog(config,root,{"id":"inventory:0","track":"unknown"})
     versions = [{"track":t,"language":lang,"available":any(r["available"] and r["track"]==t and r["language"]==lang for r in rows)}
-                for t in ("frontend","ai") for lang in ("ru","en")]
+                for t in (("ai",) if config.get("candidate_mode")=="fullstack_ai" else ("frontend","ai")) for lang in ("ru","en")]
     return {"resumes":[{k:v for k,v in r.items() if k not in ("_path","recommended")} for r in rows],
-            "versions":versions,"all_four_available":all(v["available"] for v in versions)}
+            "versions":versions,"all_four_available":all(v["available"] for v in versions),"all_available":all(v["available"] for v in versions),"candidate_mode":config.get("candidate_mode")}
 
 
 def eligible_job(db, job_id):
@@ -95,8 +97,13 @@ def overview(db, config, root, job_id):
 
 def prepare_pack(db, config, root, job_id, resume_id, *, draft_letter=None):
     job = eligible_job(db,job_id)
+    from candidate_mode import enabled
+    if enabled(config):
+        from eligibility import exclusion
+        if job["track"]!="ai" or exclusion(job,config):
+            raise ValueError("Vacancy outside Fullstack AI target")
     entry = next((e for e in catalog(config,root,job) if e["id"]==resume_id),None)
-    if entry is None or not entry["available"]:
+    if entry is None or not entry["available"] or (enabled(config) and entry["track"]!="ai"):
         raise ValueError("Select an available local resume")
     letter = (job["letter"] or "").strip()
     if draft_letter is not None and not letter:
