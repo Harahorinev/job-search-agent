@@ -198,18 +198,19 @@ def sync_jobicy(db, config):
 
 def sync_gmail(db, config, label, limit=100):
     """Import selected notifications; do not mark messages read or infer outcomes."""
-    report = {"source":"HH/getmatch/Gmail","messages":0,"added":0,"duplicates":0}
+    from leads import import_lead
+    report = {"source":"HH/getmatch/Gmail","messages":0,"added":0,"duplicates":0,"updated":0,"errors":[]}
     for raw in read_gmail(label, limit):
-        jobs = extract_jobs(raw)
+        report["messages"] += 1
+        try:
+            jobs = extract_jobs(raw)
+        except (ValueError,TypeError,LookupError) as exc:
+            report["errors"].append({"error":type(exc).__name__})
+            continue
         with db:
             db.execute("BEGIN IMMEDIATE")
             for job in jobs:
-                if db.execute("SELECT 1 FROM jobs WHERE id=?", (job["id"],)).fetchone():
-                    report["duplicates"] += 1
-                    continue
-                store(db, job, config)
-                report["added"] += 1
-        report["messages"] += 1
+                report[import_lead(db,job,config)] += 1
     return report
 
 
