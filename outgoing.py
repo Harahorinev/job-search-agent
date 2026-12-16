@@ -6,6 +6,7 @@ import sqlite3
 
 from application_pack import catalog, prepare_pack, send_pack
 from pipeline import read_queue
+import application_channels as channels
 
 EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\.[A-Za-z]{2,24}(?![\w.-])")
 SEND = re.compile(r"send|submit|email|e-mail|forward|отправ|присыл|направ|высыла|присыла|пишите", re.I)
@@ -52,6 +53,7 @@ def digest(value):
 
 
 def preview(db,config,root):
+    channels.ensure(db)
     settings=limits(config)
     result={"items":[],"blocked":[],"limits":settings,"max_batch":MAX_BATCH,"used":used_today(db)}
     for entry in read_queue(db,config)["queue"]:
@@ -71,7 +73,10 @@ def preview(db,config,root):
             reason="platform_only"
         elif not (job["company"] or "").strip():
             reason="company_unknown"
-        addresses=contacts(job["description"]) if not reason else []
+        verified=channels.get(db,job)
+        if verified and verified["kind"]=="form" and not reason:
+            reason="platform_only"
+        addresses=([{"recipient":verified["target"],"evidence":verified["evidence"],"contact_source_url":verified["source_url"]}] if verified and verified["kind"]=="email" else contacts(job["description"])) if not reason else []
         if not reason and len(addresses)!=1:
             reason="no_contact" if not addresses else "ambiguous_contact"
         if not reason and db.execute("SELECT 1 FROM email_outbox WHERE lower(recipient)=lower(?) AND created_at>=datetime('now','-24 hours')",(addresses[0]["recipient"],)).fetchone():
