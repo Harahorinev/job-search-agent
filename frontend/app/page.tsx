@@ -7,6 +7,7 @@ import TrackerPanel from "./tracker";
 import OutgoingPanel from "./outgoing";
 import ApplicationPack from "./application-pack";
 import ResumeInventory from "./resume-inventory";
+import SourceQuality from "./source-quality";
 
 type Job = { id: string; title: string; company: string | null; url: string | null; description: string | null; track: string; status: string; score: number; salary_from: number | null; salary_to: number | null; currency: string | null; gross: number | null; letter: string | null };
 type Stats = { total: number; groups: {track: string; status: string; count: number}[] };
@@ -194,6 +195,7 @@ export default function Home() {
       <section className="metrics" aria-label="Статистика">
         {[["Всего",stats?.total],["В работе",count(["new","review","draft"])],["Отклик / далее",count(["applied","rejected","interview","offer"])],["Собеседования",count(["interview"])]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value ?? "—"}</strong></div>)}
       </section>
+      {tab==="import" && <SourceQuality revision={reload}/>}
       {tab==="import" && <ResumeInventory revision={reload}/>}
       {tab==="tracker" && <TrackerPanel revision={reload} onChange={()=>setReload(n=>n+1)}/>}
       {tab==="outgoing" && <OutgoingPanel revision={reload} onChange={()=>setReload(n=>n+1)}/>}
