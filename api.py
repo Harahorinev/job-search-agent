@@ -288,7 +288,7 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     def source_quality_report():
         try:
             with closing(connect(db_path)) as db:
-                return source_quality.report(db,config())
+                return source_quality.report(db,config(),config_path.parent)
         except (ValueError,OSError) as exc:
             raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else "Cannot read source report")
 
