@@ -25,6 +25,7 @@ import tracker
 import reply_ai
 import reply_drafts
 import outgoing
+import application_channels as channels
 import source_quality
 import leads
 import application_pack as packs
@@ -114,6 +115,19 @@ class SendPackInput(BaseModel):
 class OutgoingSelection(BaseModel):
     id: str = Field(min_length=1,max_length=300)
     approval_token: str = Field(min_length=64,max_length=64)
+
+
+class ChannelInput(BaseModel):
+    kind: Literal["email","form"]
+    target: str = Field(min_length=3,max_length=2048)
+    source_url: str = Field(min_length=8,max_length=2048)
+    evidence: str = Field(min_length=10,max_length=1000)
+    confirmed: bool = False
+
+
+class FormAppliedInput(BaseModel):
+    token: str = Field(min_length=64,max_length=64)
+    confirmed: bool = False
 
 
 class OutgoingSend(BaseModel):
@@ -306,9 +320,49 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
     def outgoing_preview():
         try:
             with closing(connect(db_path)) as db:
-                return {**outgoing.preview(db,config(),config_path.parent),"journal":outgoing.journal(db)}
+                cfg=config()
+                return {**outgoing.preview(db,cfg,config_path.parent),"forms":channels.forms(db,cfg,config_path.parent),"journal":outgoing.journal(db)}
         except (ValueError,OSError) as exc:
             raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else "Cannot read local package")
+
+    @app.post("/api/jobs/{job_id}/channel")
+    def save_channel(job_id: str,data: ChannelInput):
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409,"Дождитесь окончания AI-анализа или планировщика")
+        try:
+            with closing(connect(db_path)) as db:
+                return channels.save(db,job_id,data.kind,data.target,data.source_url,data.evidence,data.confirmed)
+        except LookupError:
+            raise HTTPException(404,"Vacancy not found")
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        finally:
+            batch_lock.release()
+
+    @app.get("/api/jobs/{job_id}/form/download")
+    def download_form_package(job_id: str,token: str=Query(min_length=64,max_length=64)):
+        try:
+            cfg=config()
+            with closing(connect(db_path)) as db:
+                row=channels.form_package(db,cfg,config_path.parent,job_id,token)
+                meta,pdf=packs.prepare_pack(db,cfg,config_path.parent,job_id,row["resume_id"],draft_letter=row["letter"])
+                if meta["fingerprint"]!=row["fingerprint"]:
+                    raise ValueError("Пакет изменился")
+                return Response(packs.archive(meta,pdf),media_type="application/zip",headers={"Content-Disposition":"attachment; filename=application.zip","Cache-Control":"no-store"})
+        except (ValueError,LookupError,OSError) as exc:
+            raise HTTPException(409,"Пакет недоступен или изменился")
+
+    @app.post("/api/jobs/{job_id}/form/applied")
+    def form_applied(job_id: str,data: FormAppliedInput):
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409,"Дождитесь окончания AI-анализа или планировщика")
+        try:
+            with closing(connect(db_path)) as db:
+                return channels.mark_applied(db,config(),config_path.parent,job_id,data.token,data.confirmed)
+        except (ValueError,LookupError,OSError) as exc:
+            raise HTTPException(409,str(exc) if isinstance(exc,ValueError) else "Пакет недоступен")
+        finally:
+            batch_lock.release()
 
     @app.post("/api/outgoing/send")
     def outgoing_send(data: OutgoingSend):
