@@ -282,3 +282,22 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(other.get("/api/scheduler").json()["active"])
         self.assertEqual(other.post("/api/scheduler/settings",json={"gmail_label":"JobAgent","replies_label":"jobagent"}).status_code,422)
         self.assertEqual(other.get("/api/scheduler/settings").json()["settings"],loaded)
+
+    def test_lead_inbox_metadata(self):
+        self.client.post("/api/jobs",json={"url":"https://hh.ru/vacancy/789","title":"React Developer"})
+        data=self.client.get("/api/leads?source=hh").json()
+        self.assertEqual(data["total"],1)
+        self.assertEqual(data["items"][0]["id"],"hh:789")
+        body={"title":"Senior React Developer","company":"Example Company","description":"React и TypeScript. Полное описание, обязанности и условия.","salary_from":180000,"salary_to":250000,"gross":False}
+        path="/api/jobs/hh:789/description"
+        invalid=self.client.post(path,json={**body,"salary_from":300000})
+        self.assertEqual(invalid.status_code,422)
+        response=self.client.post(path,json=body)
+        self.assertEqual(response.status_code,200)
+        row=response.json()
+        self.assertEqual(row["company"],"Example Company")
+        self.assertEqual(row["salary_from"],180000)
+        self.assertEqual(row["salary_to"],250000)
+        self.assertEqual(row["currency"],"RUR")
+        self.assertEqual(row["gross"],0)
+        self.assertEqual(self.client.get("/api/leads?source=hh").json()["total"],0)
