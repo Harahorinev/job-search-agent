@@ -4,7 +4,7 @@ import hashlib
 from eligibility import exclusion
 from pipeline import read_queue, recent_runs
 from analytics import report as application_report
-from outgoing import limits
+from outgoing import limits, preview as outgoing_preview
 
 SOURCES=("hh","getmatch","habr","trudvsem","jobicy","wwr","greenhouse","lever","ashby")
 ACTIVE=("new","review","draft")
@@ -20,13 +20,13 @@ def details_missing(job):
         marker in desc for marker in ("Описание уточнено пользователем:", "Описание получено из публичной карточки:")))
 
 
-def report(db,config):
+def report(db,config,root=None):
     queue=read_queue(db,config)
     minimum=queue.get("min_score",70)
     outgoing_min=limits(config)["min_score"]
     counts=defaultdict(lambda:{"stored":0,"active":0,"excluded":0,"needs_details":0,
         "eligible":0,"assessed":0,"above_threshold":0,"above_outgoing_threshold":0,"queued":0,
-        "frontend_above_threshold":0,"ai_above_threshold":0,"applications":0,"responses":0,"interviews":0,"offers":0})
+        "frontend_above_threshold":0,"ai_above_threshold":0,"email_ready":0,"applications":0,"responses":0,"interviews":0,"offers":0})
     for s in SOURCES:
         counts[s]
     jobs={r["id"]:dict(r) for r in db.execute("SELECT * FROM jobs")}
@@ -71,6 +71,15 @@ def report(db,config):
         if ident in eligible and ident not in queued:
             queued.add(ident)
             counts[source_of(ident)]["queued"]+=1
+    email_ready_available=False
+    if root is not None:
+        try:
+            outgoing=outgoing_preview(db,config,root)
+            for item in outgoing["items"]:
+                counts[source_of(item["id"])]["email_ready"]+=1
+            email_ready_available=True
+        except (ValueError,OSError):
+            pass
     for row in application_report(db,0)["by_source"]:
         for name in ("applications","responses","interviews","offers"):
             counts[row["key"]][name]=row[name]
@@ -91,5 +100,6 @@ def report(db,config):
                     group[field]+=data[field]
             group["errors"]+=len(data.get("errors",[]))
     return {"updated_at":queue.get("updated_at"),"min_score":minimum,"outgoing_min_score":outgoing_min,
+            "email_ready_available":email_ready_available,
             "sources":[{"source":s,**g} for s,g in sorted(counts.items())],
             "import_stages":[{"source":s,**g} for s,g in sorted(stages.items())]}
