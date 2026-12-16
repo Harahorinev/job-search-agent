@@ -25,6 +25,7 @@ import tracker
 import reply_ai
 import reply_drafts
 import outgoing
+import source_quality
 import application_pack as packs
 from analytics import report as analytics_report
 
@@ -282,6 +283,14 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                     job[key] = value
             store(db, job, cfg)
             return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    @app.get("/api/sources/quality")
+    def source_quality_report():
+        try:
+            with closing(connect(db_path)) as db:
+                return source_quality.report(db,config())
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else "Cannot read source report")
 
     @app.get("/api/outgoing")
     def outgoing_preview():
