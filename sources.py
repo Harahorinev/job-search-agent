@@ -78,7 +78,10 @@ def normalize(item, config, now, excluded=None):
     title = plain(item.get("jobTitle"))[:300]
     if not ident.isdigit():
         return reject("invalid_id")
-    if not any(terms(title, words) for words in TITLE_TERMS.values()):
+    from candidate_mode import enabled, role_focus
+    if enabled(config) and not role_focus(title,plain(item.get("jobDescription") or item.get("jobExcerpt"))):
+        return reject("title")
+    if not enabled(config) and not any(terms(title, words) for words in TITLE_TERMS.values()):
         return reject("title")
     url = str(item.get("url", ""))
     try:
