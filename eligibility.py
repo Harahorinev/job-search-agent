@@ -16,6 +16,8 @@ def exclusion(job, config):
     title = str(job.get("title") or "")
     description = str(job.get("description") or "")
     track = job.get("track")
+    from candidate_mode import enabled, role_focus
+    unified = enabled(config)
     if str(job.get("id") or "").startswith(("greenhouse:","lever:","ashby:")) and description.startswith("Источник ATS: вакансия не входит в последнюю полную подходящую выдачу."):
         return "not_in_current_board"
     if JUNIOR.search(title) and not MIXED_LEVEL.search(title):
@@ -24,13 +26,23 @@ def exclusion(job, config):
         return "off_track"
     if re.search(r"\bTS\s*/\s*SCI\b", title, re.I) and config.get("us_security_clearance") is not True:
         return "security_clearance"
-    if track == "frontend" and AI.search(title) and not FRONT.search(title):
+    if unified:
+        if str(job.get("id") or "").startswith("wwr:"):
+            return "retired_frontend_source"
+        incomplete = not description.strip() or (str(job.get("id") or "").startswith("habr:") and not any(m in description for m in ("Описание уточнено пользователем:", "Описание получено из публичной карточки:")))
+        if not role_focus(title,description):
+            # Keep genuinely unknown mail leads available for manual clarification.
+            if not (incomplete and not FRONT.search(title) and (GENERIC.search(title) or title.startswith(("HH #","getmatch #")))):
+                return "missing_ai_focus"
+        elif not incomplete and track!="ai":
+            return "needs_profile_reclassification"
+    if not unified and track == "frontend" and AI.search(title) and not FRONT.search(title):
         return "off_track"
-    if track == "ai" and FRONT.search(title) and not AI.search(title):
+    if not unified and track == "ai" and FRONT.search(title) and not AI.search(title):
         return "off_track"
     if str(job.get("id") or "").startswith("wwr:") and not FRONT.search(title) and not GENERIC.search(title):
         return "missing_frontend_focus"
-    if GENERIC.search(title):
+    if not unified and GENERIC.search(title):
         if track == "frontend" and not FRONT.search(title) and not FRONT.search(description):
             return "missing_frontend_focus"
         if track == "ai" and not AI.search(title):
