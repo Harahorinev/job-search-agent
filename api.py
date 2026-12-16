@@ -26,6 +26,7 @@ import reply_ai
 import reply_drafts
 import outgoing
 import source_quality
+import leads
 import application_pack as packs
 from analytics import report as analytics_report
 
@@ -66,6 +67,10 @@ class VacancyInput(BaseModel):
 
 class DescriptionInput(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
+    company: str | None = Field(default=None,max_length=300)
+    salary_from: int | None = Field(default=None,ge=1,le=100000000)
+    salary_to: int | None = Field(default=None,ge=1,le=100000000)
+    gross: bool | None = None
     description: str = Field(min_length=30, max_length=28000)
 
 
@@ -284,6 +289,11 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             store(db, job, cfg)
             return dict(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
 
+    @app.get("/api/leads")
+    def lead_inbox(source: Literal["all","hh","getmatch","habr"]="all",offset: int=Query(0,ge=0),limit: int=Query(50,ge=1,le=100)):
+        with closing(connect(db_path)) as db:
+            return leads.inbox(db,config(),source,offset,limit)
+
     @app.get("/api/sources/quality")
     def source_quality_report():
         try:
@@ -389,6 +399,12 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                     job["title"] = data.title.strip()
                 if job["title"].startswith(("HH #", "getmatch #")):
                     raise HTTPException(422, "Укажите настоящее название вакансии")
+                if data.company is not None and data.company.strip():
+                    job["company"]=data.company.strip()
+                if data.salary_from is not None or data.salary_to is not None:
+                    if data.salary_from is not None and data.salary_to is not None and data.salary_from>data.salary_to:
+                        raise HTTPException(422,"Минимальная зарплата не может превышать максимальную")
+                    job.update(salary_from=data.salary_from,salary_to=data.salary_to,currency="RUR",gross=data.gross)
                 prefix = ""
                 if job_id.startswith("habr:"):
                     prefix = "\n".join(line for line in (job["description"] or "").splitlines()
@@ -456,15 +472,15 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             found = extract_jobs(raw)
         except (ValueError, binascii.Error, LookupError, TypeError):
             raise HTTPException(422, "Не удалось прочитать EML или файл слишком большой")
-        count = 0
+        counts={"added":0,"updated":0,"duplicates":0}
         with closing(connect(db_path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             for job in found:
-                if db.execute("SELECT 1 FROM jobs WHERE id=?", (job["id"],)).fetchone():
-                    continue
-                store(db, job, cfg)
-                count += 1
-        return {"found": len(found), "added": count, "duplicates": len(found)-count}
+                counts[leads.import_lead(db,job,cfg)]+=1
+        result={"found":len(found),"added":counts["added"],"duplicates":counts["duplicates"]}
+        if counts["updated"]:
+            result["updated"]=counts["updated"]
+        return result
 
     @app.get("/api/sources/jobicy")
     def source_status():
