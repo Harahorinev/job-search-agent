@@ -174,7 +174,8 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
 
     def config():
         try:
-            return json.loads(config_path.read_text(encoding="utf-8"))
+            from candidate_mode import validate
+            return validate(json.loads(config_path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             raise HTTPException(503, "Configure config.local.json first")
 
@@ -205,6 +206,9 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
             except ValueError as exc:
                 raise HTTPException(422,str(exc))
         options = data.model_dump(exclude={"once","refresh"})
+        from candidate_mode import enabled
+        if enabled(cfg):
+            options["wwr"]=False
         for key in ("gmail_label","replies_label"):
             value = (options[key] or "").strip()
             if value and not re.fullmatch(r"[A-Za-z0-9_ /-]{1,80}",value):
