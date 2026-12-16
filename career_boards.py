@@ -190,7 +190,10 @@ def normalize(row,board,config):
         date_label="Дата публикации"
     if not url or not ident or not re.fullmatch(r"[a-zA-Z0-9-]{1,100}",ident):
         return None,"url"
-    if not title or not (FRONT.search(title) or AI.search(title)):
+    from candidate_mode import enabled, role_focus
+    if enabled(config) and not role_focus(title,desc):
+        return None,"title"
+    if not enabled(config) and (not title or not (FRONT.search(title) or AI.search(title))):
         return None,"title"
     if not geo_ok(location):
         return None,"geography"
