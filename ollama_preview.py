@@ -29,6 +29,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 def verified_profile(profile):
     verified = {k:profile.get(k) for k in ("verified_skills","verified_summary")}
+    if profile.get("positioning"):
+        verified["positioning"]=profile["positioning"]
     levels = profile.get("skill_levels")
     if levels is not None:
         if not isinstance(levels,dict):
@@ -120,6 +122,8 @@ def analysis_payload(job, profile, model):
         "Оцени по шкале: 85–100 сильное соответствие, 65–84 разумное соответствие с пробелами, "
         "40–64 существенные пробелы, 0–39 другая роль или явные обязательные несовпадения."
     )
+    if profile.get("positioning")=="Fullstack AI Developer / AI Engineer":
+        body["messages"][0]["content"] += " Целевая роль — Fullstack AI Developer / AI Engineer: интеграция LLM, RAG, агенты, Python/Node.js backend и end-to-end продуктовая разработка. Не оценивай как frontend-кандидата. Чистый frontend без AI-задач не соответствует цели. Общий коммерческий стаж не равен стажу AI. Не считай знание React препятствием к fullstack-ролям."
     if profile.get("skill_levels"):
         body["messages"][0]["content"] += (" Уровни skill_levels: basic — базовый, intermediate — средний, advanced — продвинутый. "
             "Учитывай уровень отдельно от наличия навыка. Не считай навык без уровня продвинутым. Не приравнивай практику к коммерческому стажу.")
@@ -151,6 +155,8 @@ def letter_payload(job, profile, model, assessment=None):
         )
     if profile.get("skill_levels"):
         body["messages"][0]["content"] += " Respect the verified skill levels. Never claim advanced expertise for basic, intermediate or unspecified skills."
+    if profile.get("positioning")=="Fullstack AI Developer / AI Engineer":
+        body["messages"][0]["content"] += " Present the candidate as a Fullstack AI Developer / AI Engineer, not a frontend specialist. Lead with relevant verified AI, Python, Node.js, backend or end-to-end product work. React/TypeScript are supporting skills, not the main identity. Do not equate total software experience with commercial AI tenure."
     if assessment is not None:
         data = json.loads(body["messages"][1]["content"])
         data["assessment"] = {k: assessment[k] for k in ("matches", "gaps", "unknowns")}
@@ -204,14 +210,18 @@ def safe_letter(job, profile, assessment):
     vacancy = str(job.get("description") or "").casefold()
     excluded = " ".join(assessment["gaps"] + assessment["unknowns"]).casefold()
     skills = profile.get("verified_skills") or []
+    if profile.get("positioning")=="Fullstack AI Developer / AI Engineer":
+        skills=sorted(skills,key=lambda s: not bool(re.search(r"python|node|llm|rag|agent|langchain|langgraph|openai|fastapi|postgres|chroma|embedding|vector",str(s),re.I)))
     skills = [s for s in skills if isinstance(s, str) and 2 <= len(s) <= 60
               and re.search(r"(?<![\w])" + re.escape(s.casefold()) + r"(?![\w])", vacancy)
               and not re.search(r"(?<![\w])" + re.escape(s.casefold()) + r"(?![\w])", excluded)][:4]
     if str(job.get("id", "")).startswith(("jobicy:", "wwr:", "greenhouse:", "lever:", "ashby:")):
         details = ("My relevant skills include " + ", ".join(skills) + ". ") if skills else ""
-        return "Hello!\n\nI am interested in your vacancy. " + details + "I would welcome the opportunity to discuss the role and how I could contribute to your team."
+        intro = "I am a Fullstack AI Developer / AI Engineer. " if profile.get("positioning")=="Fullstack AI Developer / AI Engineer" else ""
+        return "Hello!\n\nI am interested in your vacancy. " + intro + details + "I would welcome the opportunity to discuss the role and how I could contribute to your team."
     details = ("Мои релевантные навыки: " + ", ".join(skills) + ". ") if skills else ""
-    return "Здравствуйте!\n\nМеня заинтересовала ваша вакансия. " + details + "Буду рад обсудить задачи проекта и подробнее рассказать о своём опыте."
+    intro = "Я Fullstack AI Developer / AI Engineer. " if profile.get("positioning")=="Fullstack AI Developer / AI Engineer" else ""
+    return "Здравствуйте!\n\nМеня заинтересовала ваша вакансия. " + intro + details + "Буду рад обсудить задачи проекта и подробнее рассказать о своём опыте."
 
 
 def analyze(job, profile, model):
