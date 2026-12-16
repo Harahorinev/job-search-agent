@@ -5,6 +5,7 @@ from eligibility import exclusion
 from pipeline import read_queue, recent_runs
 from analytics import report as application_report
 from outgoing import limits, preview as outgoing_preview
+from leads import details_missing
 
 SOURCES=("hh","getmatch","habr","trudvsem","jobicy","wwr","greenhouse","lever","ashby")
 ACTIVE=("new","review","draft")
@@ -12,12 +13,6 @@ ACTIVE=("new","review","draft")
 
 def source_of(ident):
     return ident.partition(":")[0] if ":" in ident else "unknown"
-
-
-def details_missing(job):
-    desc=(job["description"] or "").strip()
-    return not desc or (job["id"].startswith("habr:") and not any(
-        marker in desc for marker in ("Описание уточнено пользователем:", "Описание получено из публичной карточки:")))
 
 
 def report(db,config,root=None):
