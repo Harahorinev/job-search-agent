@@ -90,7 +90,10 @@ def normalize(item, config, now):
     title = title[:300]
     if not title or OFF_TRACK.search(title) or NON_ENGINEERING.search(title) or (JUNIOR.search(title) and not MIXED_LEVEL.search(title)):
         return None, "title"
-    if not (FRONT.search(title) or AI.search(title)):
+    from candidate_mode import enabled, role_focus
+    if enabled(config) and not role_focus(title,plain(item.findtext("description"))):
+        return None, "title"
+    if not enabled(config) and not (FRONT.search(title) or AI.search(title)):
         return None, "title"
     try:
         p = urlsplit((item.findtext("link") or "").strip())
@@ -131,7 +134,8 @@ def sync_habr(db, config):
         db.execute("INSERT INTO source_runs VALUES ('habr',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted",(now,))
     report = {"source":"Habr Career","cooldown":False,"received":0,"added":0,"duplicates":0,"excluded":{},"errors":[],"sample_titles":[]}
     current = datetime.now(timezone.utc)
-    for index, query in enumerate(QUERIES):
+    from candidate_mode import source_queries
+    for index, query in enumerate(source_queries(config,QUERIES)):
         if index:
             time.sleep(2)
         try:
