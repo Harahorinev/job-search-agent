@@ -45,6 +45,8 @@ def cached(db, body, kind, validator, refresh=False):
 
 
 def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=False, progress=None, stop_requested=None):
+    from candidate_mode import validate, fingerprint
+    validate(config)
     db.execute("""CREATE TABLE IF NOT EXISTS ai_cache (
         cache_key TEXT PRIMARY KEY, kind TEXT NOT NULL, result TEXT NOT NULL,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -57,7 +59,7 @@ def prepare(db, config, model, limit=30, min_score=70, per_track=10, refresh=Fal
     from habr_source import repair_imported
     repaired = repair_imported(db, config)
     report = {"queue": [], "errors": [], "assessed": 0, "cache_hits": 0, "prefiltered": {},
-              "assessments": [], "min_score": min_score, "stopped": False, "remaining": 0, "new_attempts": 0, "refresh_pending": 0, "metadata_repaired": repaired, "needs_details": []}
+              "assessments": [], "min_score": min_score, "stopped": False, "remaining": 0, "new_attempts": 0, "refresh_pending": 0, "metadata_repaired": repaired, "needs_details": [], "profile_fingerprint":fingerprint(config)}
     def stopped():
         if stop_requested is not None and stop_requested():
             report["stopped"] = True
