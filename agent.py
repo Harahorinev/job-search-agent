@@ -31,7 +31,10 @@ def terms(text, skills):
     return [s for s in skills if re.search(r'(?<![\w])'+re.escape(s)+r'(?![\w])', text, re.I)]
 
 def score_job(job, config):
+    from candidate_mode import enabled, role_focus
     title = job['title']
+    if enabled(config) and not role_focus(title,job.get('description') or ''):
+        return 0, 'unknown', []
     if title.startswith(('HH #','getmatch #')):
         return 0, 'unknown', []
     text = title+' '+(job.get('description') or '')
@@ -43,6 +46,8 @@ def score_job(job, config):
         if job.get('currency') == 'RUR' and job.get('gross') in (False,0) and job.get('salary_from') is not None and job['salary_from'] >= config['salary_target']:
             score += 10
         candidates.append((score, track, matches))
+    if enabled(config):
+        return max(candidates,key=lambda x:x[0])
     if str(job.get('id','')).startswith('wwr:'):
         for candidate in candidates:
             if candidate[1] == 'frontend':
@@ -110,7 +115,9 @@ def main():
     s=sub.add_parser('send-email'); s.add_argument('id'); s.add_argument('--to',required=True); s.add_argument('--resume',required=True); s.add_argument('--letter-file',required=True)
     sub.add_parser('outbox')
     s=sub.add_parser('queue'); s.add_argument('--per-track',type=int,choices=range(1,51),default=10); s.add_argument('--min-score',type=int,choices=range(0,101),default=35)
-    a=parser.parse_args(); cfg=json.loads(Path(a.config).read_text()); db=connect(a.db)
+    a=parser.parse_args()
+    from candidate_mode import validate, enabled
+    cfg=validate(json.loads(Path(a.config).read_text())); db=connect(a.db)
     try:
         if a.cmd in ('import-mail','sync-mail'):
             raws = (Path(p).read_bytes() for p in a.paths) if a.cmd=='import-mail' else read_gmail(a.label,a.limit)
@@ -143,6 +150,8 @@ def main():
                     raise ValueError('Нужна уточнённая вакансия без ранее отправленного отклика')
                 if db.execute('SELECT 1 FROM email_outbox WHERE job_id=?',(a.id,)).fetchone():
                     raise ValueError('Попытка отправки уже зарегистрирована. Проверьте Gmail и outbox; повтор заблокирован.')
+                if enabled(cfg):
+                    raise ValueError('В режиме Fullstack AI используйте проверенный локальный пакет через вкладку Рассылка')
                 user,password=credentials()
                 msg=build_message(user,a.to,'Отклик: '+row['title'],Path(a.letter_file).read_text(),a.resume)
                 print(f'От: {user}\nКому: {a.to}\nТема: {msg["Subject"]}\nРезюме: {Path(a.resume).resolve()}\n\n{msg.get_body().get_content()}')
