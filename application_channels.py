@@ -81,9 +81,7 @@ def forms(db,config,root):
             if entry.get("description_hash")!=desc_hash(job):
                 continue
             verified=get(db,job)
-            if verified and verified["kind"]=="email":
-                continue
-            url=safe_url(verified["target"] if verified else job["url"])
+            url=safe_url(verified["target"] if verified and verified["kind"]=="form" else job["url"])
             available=[r for r in catalog(config,root,job) if r["recommended"]]
             if len(available)!=1:
                 continue
@@ -91,7 +89,7 @@ def forms(db,config,root):
             rows.append({"id":job["id"],"title":job["title"],"company":job["company"],"url":url,
                 "original_url":job["url"],"score":entry["score"],"letter":meta["letter"],
                 "filename":meta["filename"],"resume_id":meta["resume_id"],"fingerprint":meta["fingerprint"],
-                "description_hash":desc_hash(job),"verified":bool(verified)})
+                "description_hash":desc_hash(job),"verified":bool(verified and verified["kind"]=="form")})
             rows[-1]["form_token"]=hashlib.sha256(json.dumps(rows[-1],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         except (ValueError,TypeError,OSError,LookupError):
             continue
