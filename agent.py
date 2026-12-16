@@ -114,14 +114,14 @@ def main():
     try:
         if a.cmd in ('import-mail','sync-mail'):
             raws = (Path(p).read_bytes() for p in a.paths) if a.cmd=='import-mail' else read_gmail(a.label,a.limit)
-            count=0
+            from leads import import_lead
+            counts={"added":0,"updated":0,"duplicates":0}
             for raw in raws:
-                for job in extract_jobs(raw):
-                    if db.execute('SELECT 1 FROM jobs WHERE id=?',(job['id'],)).fetchone():
-                        continue
-                    store(db,job,cfg); count+=1
-                db.commit()
-            print(f'Новых вакансий: {count}. Ссылки из писем требуют проверки; статусы откликов не изменены.')
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    for job in extract_jobs(raw):
+                        counts[import_lead(db,job,cfg)]+=1
+            print(f'Новых вакансий: {counts["added"]}; уточнено названий: {counts["updated"]}. Ссылки требуют проверки; статусы не изменены.')
         elif a.cmd=='add-hh':
             ident=hh_id(a.url)
             if not ident: raise ValueError('Нужна прямая HTTPS-ссылка hh.ru/vacancy/ID')
