@@ -99,7 +99,8 @@ def sync_trudvsem(db,config):
     since=current-timedelta(days=max(1,min(30,int(config.get("trudvsem_period_days",30)))))
     report={"cooldown":False,"received":0,"added":0,"duplicates":0,"excluded":0,"errors":[]}
     seen=set()
-    for query in QUERIES:
+    from candidate_mode import source_queries,enabled,role_focus
+    for query in source_queries(config,QUERIES):
         try:
             page=fetch_page(query)
         except (OSError,ValueError,TypeError,KeyError) as exc:
@@ -118,7 +119,7 @@ def sync_trudvsem(db,config):
             db.execute("BEGIN IMMEDIATE")
             for item in page:
                 job=normalize(item,since,current)
-                if job is None:
+                if job is None or (enabled(config) and not role_focus(job["title"],job["description"])):
                     report["excluded"]+=1
                     continue
                 if job["id"] in seen or db.execute("SELECT 1 FROM jobs WHERE id=?",(job["id"],)).fetchone():
