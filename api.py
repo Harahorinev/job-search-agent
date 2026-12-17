@@ -121,7 +121,7 @@ class ChannelInput(BaseModel):
     kind: Literal["email","form"]
     target: str = Field(min_length=3,max_length=2048)
     source_url: str = Field(min_length=8,max_length=2048)
-    evidence: str = Field(min_length=10,max_length=1000)
+    evidence: str = Field(max_length=1000)
     confirmed: bool = False
 
 

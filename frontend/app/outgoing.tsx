@@ -41,7 +41,7 @@ function ChannelEditor({job,onChange}:{job:Candidate;onChange:()=>void}){
     <label>Ссылка на источник инструкции<input maxLength={2048} value={source} onChange={e=>{setSource(e.target.value);setConfirmed(false);}}/></label>
     <label>Фрагмент инструкции работодателя<textarea rows={3} maxLength={1000} value={evidence} onChange={e=>{setEvidence(e.target.value);setConfirmed(false);}}/></label>
     <label className="check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Проверил официальный источник, соответствие вакансии и разрешённый способ подачи{kind==="email"?" с PDF-резюме":""}</label>
-    <button className="secondary" disabled={busy||!confirmed||!target.trim()||!source.trim()||evidence.trim().length<10} onClick={()=>void save()}>{busy?"Сохранение…":"Сохранить канал"}</button>
+    <button className="secondary" disabled={busy||!confirmed||!target.trim()||!source.trim()||!evidence.trim()} onClick={()=>void save()}>{busy?"Сохранение…":"Сохранить канал"}</button>
     {error&&<p role="alert">{error}</p>}
   </div></details>;
 }

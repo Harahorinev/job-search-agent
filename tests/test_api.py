@@ -52,6 +52,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()["letter"], "Reviewed")
         self.assertEqual(response.json()["description"], "React")
 
+    def test_channel_accepts_short_evidence(self):
+        url = "https://hh.ru/vacancy/123"
+        response = self.client.post("/api/jobs", json={"url":url,"title":"React Developer","company":"Example"})
+        self.assertEqual(response.status_code, 200)
+        channel = {"kind":"form","target":url,"source_url":url,"evidence":"Отклик","confirmed":True}
+        response = self.client.post("/api/jobs/hh:123/channel", json=channel)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["evidence"],"Отклик")
+        response = self.client.post("/api/jobs/hh:123/channel", json={**channel,"evidence":"   "})
+        self.assertEqual(response.status_code, 422)
+
     def test_invalid_inputs(self):
         self.assertEqual(self.client.post("/api/jobs", json={"url": "https://evil.example/vacancy/123", "title": "X"}).status_code, 422)
         self.assertEqual(self.client.get("/api/jobs?limit=201").status_code, 422)

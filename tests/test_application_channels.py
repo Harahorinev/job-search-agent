@@ -42,6 +42,15 @@ class ApplicationChannelTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM email_outbox").fetchone()[0],0)
         self.assertEqual(forms(self.db,self.cfg,self.root),[])
 
+    def test_short_evidence_is_accepted(self):
+        channel=save(self.db,self.id,"form",self.url,self.url,"Отклик",True)
+        self.assertEqual(channel["evidence"],"Отклик")
+        channel=save(self.db,self.id,"email","a@b.co",self.url,"a@b.co",True)
+        self.assertEqual(channel["target"],"a@b.co")
+        for evidence in ("   ","x"*1001):
+            with self.subTest(evidence=evidence), self.assertRaises(ValueError):
+                save(self.db,self.id,"form",self.url,self.url,evidence,True)
+
     def test_verified_email_requires_evidence_and_current_description(self):
         self.entry["score"]=85
         save_queue(self.db,{"queue":[self.entry]})

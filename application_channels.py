@@ -48,7 +48,7 @@ def save(db,job_id,kind,target,source_url,evidence,confirmed):
     source_url=safe_url(source_url.strip())
     target=target.strip()
     evidence=evidence.strip()
-    if not 10<=len(evidence)<=1000:
+    if not evidence or len(evidence)>1000:
         raise ValueError("Вставьте инструкцию работодателя из официального источника")
     if kind=="email":
         if not EMAIL.fullmatch(target) or DENIED.match(target.split("@")[0]) or target.casefold() not in evidence.casefold():
