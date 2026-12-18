@@ -124,6 +124,13 @@ def analysis_payload(job, profile, model):
     )
     if profile.get("positioning")=="Fullstack AI Developer / AI Engineer":
         body["messages"][0]["content"] += " Целевая роль — Fullstack AI Developer / AI Engineer: интеграция LLM, RAG, агенты, Python/Node.js backend и end-to-end продуктовая разработка. Не оценивай как frontend-кандидата. Чистый frontend без AI-задач не соответствует цели. Общий коммерческий стаж не равен стажу AI. Не считай знание React препятствием к fullstack-ролям."
+    body["messages"][0]["content"] += (
+        " Для каждого неподтвержденного обязательного требования начинай элемент gaps с MUST:; "
+        " для желательного — NICE:; для обязательного требования, которое нельзя проверить, начинай элемент unknowns с MUST:. "
+        " Не используй MUST: для пожеланий. После префикса укажи конкретное требование вакансии и причину. "
+        " При любом MUST: в gaps score не выше 59; при MUST: в unknowns score не выше 69. "
+        " Общий стаж разработки не подтверждает стаж с конкретной технологией или в AI."
+    )
     if profile.get("skill_levels"):
         body["messages"][0]["content"] += (" Уровни skill_levels: basic — базовый, intermediate — средний, advanced — продвинутый. "
             "Учитывай уровень отдельно от наличия навыка. Не считай навык без уровня продвинутым. Не приравнивай практику к коммерческому стажу.")
@@ -170,7 +177,14 @@ def validate_analysis(result):
     if not isinstance(result, dict) or set(result) != set(ANALYSIS_SCHEMA["required"]):
         raise ValueError("Некорректная структура оценки")
     validate(dict(result, letter="placeholder"))
-    return result
+    # Enforce the ceiling outside the model, including cached responses.
+    # Classification of requirements remains an LLM judgment.
+    ceiling = 100
+    if any(item.strip().upper().startswith("MUST:") for item in result["unknowns"]):
+        ceiling = 69
+    if any(item.strip().upper().startswith("MUST:") for item in result["gaps"]):
+        ceiling = 59
+    return dict(result, score=min(result["score"], ceiling))
 
 
 def validate_letter(result):
