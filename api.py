@@ -26,6 +26,7 @@ import reply_ai
 import reply_drafts
 import outgoing
 import application_channels as channels
+import habr_contacts
 import source_quality
 import leads
 import application_pack as packs
@@ -328,6 +329,22 @@ def create_app(db_path=None, config_path=None, model="qwen3.5:9b"):
                 return {**outgoing.preview(db,cfg,config_path.parent),"forms":channels.forms(db,cfg,config_path.parent),"journal":outgoing.journal(db)}
         except (ValueError,OSError) as exc:
             raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else "Cannot read local package")
+
+    @app.post("/api/jobs/{job_id}/channel/discover")
+    def discover_channel(job_id: str):
+        if not batch_lock.acquire(blocking=False):
+            raise HTTPException(409,"Дождитесь окончания AI-анализа или планировщика")
+        try:
+            with closing(connect(db_path)) as db:
+                return habr_contacts.discover(db,config(),job_id)
+        except LookupError:
+            raise HTTPException(404,"Vacancy not found")
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        except OSError:
+            raise HTTPException(502,"Не удалось получить публичную страницу Хабр Карьеры; проверьте источник вручную")
+        finally:
+            batch_lock.release()
 
     @app.post("/api/jobs/{job_id}/channel")
     def save_channel(job_id: str,data: ChannelInput):

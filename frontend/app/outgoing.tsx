@@ -3,6 +3,7 @@ import {useEffect,useState} from "react";
 
 type Candidate={id:string;title:string;company:string;url:string|null;score:number};
 type Item=Candidate&{recipient:string;evidence:string;letter:string;subject:string;filename:string;resume_id:string;resume_sha256:string;resume_language:string;approval_token:string;contact_source_url?:string};
+type ContactSuggestion={recipient:string;evidence:string;source_url:string;scope:"vacancy"|"company"};
 type FormItem=Candidate&{original_url:string|null;letter:string;filename:string;resume_id:string;form_token:string;verified:boolean};
 type Journal={job_id:string;title:string|null;company:string|null;recipient:string;state:string;created_at:string;message_id:string};
 type Result={id:string;state:string;message:string};
@@ -27,7 +28,25 @@ function ChannelEditor({job,onChange}:{job:Candidate;onChange:()=>void}){
   const [confirmed,setConfirmed]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [discovering,setDiscovering]=useState(false);
+  const [suggestions,setSuggestions]=useState<ContactSuggestion[]>([]);
+  const [searchNote,setSearchNote]=useState("");
   const platform=/^(hh|getmatch|greenhouse|lever|ashby):/.test(job.id);
+  const locked=busy||discovering;
+  function chooseContact(item:ContactSuggestion){
+    setKind("email");setTarget(item.recipient);setSource(item.source_url);
+    setEvidence(item.evidence);setConfirmed(false);
+    setSearchNote(item.scope==="company"?"Кадровый контакт компании. Проверьте, принимает ли он PDF для этой вакансии.":"Найден контакт в описании вакансии. Проверьте источник.");
+  }
+  async function discover(){
+    setDiscovering(true);setError("");setSearchNote("");setSuggestions([]);setConfirmed(false);
+    try{
+      const data=await request<{suggestions:ContactSuggestion[]}>("jobs/"+encodeURIComponent(job.id)+"/channel/discover",{});
+      setSuggestions(data.suggestions);
+      if(data.suggestions.length===1)chooseContact(data.suggestions[0]);
+      else setSearchNote(data.suggestions.length?"Найдено несколько контактов — выберите подходящий.":"Подходящий контакт не найден. Уточните канал вручную.");
+    }catch(e){setError(errorText(e));}finally{setDiscovering(false);}
+  }
   async function save(){
     setBusy(true);setError("");
     try{await request("jobs/"+encodeURIComponent(job.id)+"/channel",{kind,target,source_url:source,evidence,confirmed});onChange();}
@@ -36,12 +55,19 @@ function ChannelEditor({job,onChange}:{job:Candidate;onChange:()=>void}){
   return <details className="detail"><summary>Уточнить официальный канал отклика</summary><div className="stack">
     <p>Откройте сайт работодателя и проверьте опубликованную инструкцию. Не используйте адреса продаж, поддержки или предполагаемые адреса.</p>
     <a href={"https://www.google.com/search?q="+encodeURIComponent(job.company+" "+job.title+" вакансии карьера официальный сайт отклик")} target="_blank" rel="noreferrer">Найти карьерную страницу ↗</a>
-    <label>Канал<select value={kind} onChange={e=>{setKind(e.target.value as "form"|"email");setTarget(e.target.value==="form"?job.url??"":"");setConfirmed(false);}}><option value="form">Форма / страница вакансии</option>{!platform&&<option value="email">Email для резюме</option>}</select></label>
-    <label>{kind==="form"?"HTTPS-ссылка на форму":"Опубликованный email"}<input maxLength={2048} value={target} onChange={e=>{setTarget(e.target.value);setConfirmed(false);}}/></label>
-    <label>Ссылка на источник инструкции<input maxLength={2048} value={source} onChange={e=>{setSource(e.target.value);setConfirmed(false);}}/></label>
-    <label>Фрагмент инструкции работодателя<textarea rows={3} maxLength={1000} value={evidence} onChange={e=>{setEvidence(e.target.value);setConfirmed(false);}}/></label>
-    <label className="check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Проверил официальный источник, соответствие вакансии и разрешённый способ подачи{kind==="email"?" с PDF-резюме":""}</label>
-    <button className="secondary" disabled={busy||!confirmed||!target.trim()||!source.trim()||!evidence.trim()} onClick={()=>void save()}>{busy?"Сохранение…":"Сохранить канал"}</button>
+    {job.id.startsWith("habr:")&&<button className="secondary" disabled={locked||!job.company.trim()} onClick={()=>void discover()}>{discovering?"Поиск контакта…":"Найти email работодателя"}</button>}
+    {searchNote&&<p role="status">{searchNote}</p>}
+    {suggestions.length>1&&suggestions.map(item=><div className="actions" key={item.recipient}>
+      <button className="secondary" disabled={locked} onClick={()=>chooseContact(item)}>{item.recipient}</button>
+      {safeUrl(item.source_url)&&<a href={safeUrl(item.source_url)!} target="_blank" rel="noreferrer">Источник ↗</a>}
+    </div>)}
+    {safeUrl(source)&&kind==="email"&&<a href={safeUrl(source)!} target="_blank" rel="noreferrer">Проверить источник адреса ↗</a>}
+    <label>Канал<select disabled={locked} value={kind} onChange={e=>{setKind(e.target.value as "form"|"email");setTarget(e.target.value==="form"?job.url??"":"");setConfirmed(false);}}><option value="form">Форма / страница вакансии</option>{!platform&&<option value="email">Email для резюме</option>}</select></label>
+    <label>{kind==="form"?"HTTPS-ссылка на форму":"Опубликованный email"}<input disabled={locked} maxLength={2048} value={target} onChange={e=>{setTarget(e.target.value);setConfirmed(false);}}/></label>
+    <label>Ссылка на источник инструкции<input disabled={locked} maxLength={2048} value={source} onChange={e=>{setSource(e.target.value);setConfirmed(false);}}/></label>
+    <label>Фрагмент инструкции работодателя<textarea disabled={locked} rows={3} maxLength={1000} value={evidence} onChange={e=>{setEvidence(e.target.value);setConfirmed(false);}}/></label>
+    <label className="check"><input type="checkbox" disabled={locked} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Проверил официальный источник, соответствие вакансии и разрешённый способ подачи{kind==="email"?" с PDF-резюме":""}</label>
+    <button className="secondary" disabled={locked||!confirmed||!target.trim()||!source.trim()||!evidence.trim()} onClick={()=>void save()}>{busy?"Сохранение…":"Сохранить канал"}</button>
     {error&&<p role="alert">{error}</p>}
   </div></details>;
 }

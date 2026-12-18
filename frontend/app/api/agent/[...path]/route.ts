@@ -20,7 +20,7 @@ async function proxy(request: NextRequest, context: Context) {
     ? ["jobs", "ai/queue", "ai/task", "ai/task/stop", "import/mail", "tracker/import", "sources/jobicy", "scheduler/start", "scheduler/stop", "scheduler/settings", "outgoing/send"].includes(route) ||
       ((path.length === 3 || (path.length === 4 && ["classify","draft"].includes(path[3])) || (path.length === 5 && path[3] === "draft" && path[4] === "save")) && path[0] === "tracker" && path[1] === "replies" && /^[a-f0-9]{64}$/.test(path[2])) ||
       (jobPath && path.length === 3 && ["letter", "status", "description", "channel"].includes(path[2])) ||
-      (jobPath && path.length === 4 && ((path[2] === "package" && path[3] === "send") || (path[2] === "form" && path[3] === "applied")))
+      (jobPath && path.length === 4 && ((path[2] === "package" && path[3] === "send") || (path[2] === "form" && path[3] === "applied") || (path[2] === "channel" && path[3] === "discover")))
     : ["resumes", "tracker", "tracker/analytics", "health", "jobs", "stats", "sources/jobicy", "ai/queue", "ai/task", "scheduler", "scheduler/runs", "scheduler/settings", "outgoing", "sources/quality", "leads"].includes(route) ||
       (jobPath && (path.length === 2 || (path.length === 3 && ["history","package"].includes(path[2])) || (path.length === 4 && ["package","form"].includes(path[2]) && path[3] === "download")));
   if (!allowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
@@ -42,7 +42,7 @@ async function proxy(request: NextRequest, context: Context) {
       method: request.method, body,
       headers: isPost ? { "Content-Type": "application/json" } : {},
       cache: "no-store", redirect: "error",
-      signal: AbortSignal.timeout(route === "outgoing/send" ? 600000 : route.endsWith("/classify") ? 380000 : route.endsWith("/draft") ? 200000 : route.endsWith("/package/send") ? 120000 : route === "ai/queue" ? 600000 : route === "sources/jobicy" ? 45000 : 15000),
+      signal: AbortSignal.timeout(route === "outgoing/send" ? 600000 : route.endsWith("/channel/discover") ? 210000 : route.endsWith("/classify") ? 380000 : route.endsWith("/draft") ? 200000 : route.endsWith("/package/send") ? 120000 : route === "ai/queue" ? 600000 : route === "sources/jobicy" ? 45000 : 15000),
     });
     if (!isPost && (route.endsWith("/package/download") || route.endsWith("/form/download")) && response.ok) {
       return new NextResponse(await response.arrayBuffer(),{status:response.status,headers:{"Content-Type":"application/zip","Content-Disposition":"attachment; filename=application.zip","Cache-Control":"no-store"}});

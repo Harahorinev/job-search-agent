@@ -124,7 +124,8 @@ def sync_details(db, config, limit=5):
         db.execute("BEGIN IMMEDIATE")
         now = time.time()
         previous = db.execute("SELECT attempted FROM source_runs WHERE source='habr_details'").fetchone()
-        if previous and now-previous[0]<3600:
+        recent_contact = db.execute("SELECT attempted FROM source_runs WHERE source='habr_contacts'").fetchone()
+        if (previous and now-previous[0]<3600) or (recent_contact and now-recent_contact[0]<60):
             report["cooldown"] = True
             return report
         db.execute("INSERT INTO source_runs VALUES ('habr_details',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted",(now,))

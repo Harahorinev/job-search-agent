@@ -63,6 +63,16 @@ class ApiTests(unittest.TestCase):
         response = self.client.post("/api/jobs/hh:123/channel", json={**channel,"evidence":"   "})
         self.assertEqual(response.status_code, 422)
 
+    @patch("api.habr_contacts.discover")
+    def test_contact_discovery_route(self, discover):
+        discover.return_value = {"suggestions":[]}
+        response = self.client.post("/api/jobs/habr:123/channel/discover", json={})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"suggestions":[]})
+        self.assertEqual(discover.call_args.args[2], "habr:123")
+        discover.side_effect = ValueError("Permission required")
+        self.assertEqual(self.client.post("/api/jobs/habr:123/channel/discover", json={}).status_code, 422)
+
     def test_invalid_inputs(self):
         self.assertEqual(self.client.post("/api/jobs", json={"url": "https://evil.example/vacancy/123", "title": "X"}).status_code, 422)
         self.assertEqual(self.client.get("/api/jobs?limit=201").status_code, 422)
