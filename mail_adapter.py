@@ -27,6 +27,21 @@ def hh_id(url):
         return None
 
 
+def vacancy_ref(url):
+    """Recognize direct supported vacancy links, never resolve tracking redirects."""
+    ident = hh_id(url)
+    if ident:
+        return "hh:"+ident, "https://hh.ru/vacancy/"+ident
+    try:
+        p = urlsplit(url)
+        m = re.fullmatch(r"/vacancies/(\d+)(?:-[a-zA-Z0-9-]+)?/?", p.path)
+        if p.scheme == "https" and p.netloc == "getmatch.ru" and m:
+            return "getmatch:"+m.group(1), "https://getmatch.ru"+p.path.rstrip("/")
+    except ValueError:
+        pass
+    return None
+
+
 class Links(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -60,17 +75,21 @@ def extract_jobs(raw):
         else:
             pairs = [(url.rstrip('.,;)'), '') for url in URL_RE.findall(content)]
         for url, label in pairs:
-            ident = hh_id(url)
-            if not ident:
+            ref = vacancy_ref(url)
+            if not ref:
                 continue
-            if len(label) < 4 or label.lower() in ('откликнуться', 'посмотреть', 'подробнее', 'вакансия', 'перейти', 'смотреть вакансию') or label.startswith('http'):
+            ident, canonical = ref
+            if len(label) < 4 or label.lower() in ('откликнуться', 'посмотреть', 'подробнее', 'вакансия', 'перейти', 'смотреть вакансию', 'view job', 'apply', 'подробнее о вакансии', 'открыть вакансию') or label.startswith('http'):
                 label = ''
             if ident not in candidates or (label and not candidates[ident]['title']):
-                candidates[ident] = dict(id='hh:'+ident, title=label, url='https://hh.ru/vacancy/'+ident, company='', description='')
-    return [dict(j, title=j['title'] or 'HH #'+j['id'].split(':')[1]+' (уточнить название)') for j in candidates.values()]
+                candidates[ident] = dict(id=ident, title=label[:300], url=canonical, company='', description='')
+    return [dict(j, title=j['title'] or ('HH' if j['id'].startswith('hh:') else 'getmatch')+' #'+j['id'].split(':')[1]+' (уточнить название)') for j in candidates.values()]
 
 
 def credentials():
+    # Explicit environment variables take precedence; never execute .env as shell code.
+    from local_env import load_mail_env
+    load_mail_env(Path(__file__).resolve().parent / '.env')
     user = os.environ.get('GMAIL_USER', '').strip()
     password = os.environ.get('GMAIL_APP_PASSWORD', '').replace(' ', '')
     if not user or not password:
